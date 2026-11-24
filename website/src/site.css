@@ -149,6 +149,13 @@ main { padding: 0 16px; }
 .grid div i { position: absolute; right: 3px; bottom: 3px; display: flex; gap: 2px; }
 .grid .rain { background: #cfe6f2; }
 .grid .today { box-shadow: inset 0 0 0 4px #c0221a; }
+/* the day under the calendar: a pinned note with the times of one day */
+.note.day { margin-top: 44px; transform: rotate(-.6deg); }
+.note.day h3 { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; }
+.note.day ol { list-style: none; }
+.note.day li { display: grid; grid-template-columns: 132px 1fr; gap: 14px; align-items: start; padding: 8px 0; border-top: 3px dashed #e1c48f; }
+.note.day li:first-child { border-top: 0; }
+.note.day li b { text-align: center; background: #ffd59a; border: 3px solid var(--f-out); border-radius: 4px; color: var(--maroon); box-shadow: 0 3px 0 #0003; }
 .legend { list-style: none; font-size: 24px; line-height: 1.35; }
 .legend li { display: flex; gap: 12px; align-items: center; margin: 6px 0; }
 .legend svg, .raindot { flex: none; }
@@ -191,6 +198,8 @@ footer .links a:hover { border-color: #ffe27a; color: #ffe27a; }
 	.l-zh .board2 > h2, .l-ru .board2 > h2 { font-size: 24px; }
 	.grid div { height: 52px; font-size: 24px; padding: 0 3px; }
 	.grid div i { display: none; }
+	.note.day li { grid-template-columns: 1fr; gap: 4px; }
+	.note.day li b { justify-self: start; padding: 0 10px; }
 	.frame { padding: 22px 20px; }
 	.note h3 { font-size: 30px; }
 }

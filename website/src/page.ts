@@ -112,7 +112,13 @@ ${[1, 0, 2].map((i) => {
 <section class="board2" id="calendar">
 	<h2 class="frame thin">${e(t.calendar.title)}</h2>
 	<div class="cal">
-		${calendar(t)}
+		<div>
+			${calendar(t)}
+			<article class="note day">
+				<h3>${sprite("clock", 3)} ${e(t.calendar.dayTitle)}</h3>
+				<ol>${t.calendar.dayItems.map(([time, what]) => `<li><b>${e(time)}</b><span>${e(what)}</span></li>`).join("")}</ol>
+			</article>
+		</div>
 		<div class="side">
 			<ul class="frame thin legend">${t.calendar.legend.map((l, i) => `<li>${legendIcons[i]}<span>${e(l)}</span></li>`).join("")}</ul>
 			<div class="frame thin rules">
