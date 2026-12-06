@@ -22,6 +22,7 @@ public sealed class Box
     public int Index;
     public string Map = "";
     public int X, Y;
+    public bool IsFridge;
 
     /// <summary>One entry per stack: item id, category and count.</summary>
     public List<(string id, int category, int count)> Stacks = new();
@@ -84,19 +85,26 @@ public static class PutAwayPlan
     /// <summary>The chest for one item: the most of the same item (by count), else the most stacks of its kind (at least two).</summary>
     public static PutAwayStep Home(PackItem item, List<Box> boxes)
     {
-        var same = boxes.Select(b => (box: b, n: b.Stacks.Where(s => s.id == item.Id).Sum(s => s.count))).Where(x => x.n > 0)
-            .OrderByDescending(x => x.n).ThenBy(x => x.box.Index).FirstOrDefault();
-        if (same.box != null)
-            return new PutAwayStep { Item = item, To = same.box, Why = "same item" };
-        if (CountsAsKind(item.Category))
-        {
-            var kind = boxes.Select(b => (box: b, n: b.Stacks.Count(s => s.category == item.Category))).Where(x => x.n >= MinKindStacks)
-                .OrderByDescending(x => x.n).ThenBy(x => x.box.Index).FirstOrDefault();
-            if (kind.box != null)
-                return new PutAwayStep { Item = item, To = kind.box, Why = "same kind" };
-        }
-        return new PutAwayStep { Item = item, Why = Stays_NoChest };
+        return Homes(item, boxes).FirstOrDefault() ?? new PutAwayStep { Item = item, Why = Stays_NoChest };
     }
+
+    public static IEnumerable<PutAwayStep> Homes(PackItem item, IEnumerable<Box> boxes) =>
+        boxes.Select(box => (box, match: Match(box, item.Id, item.Category)))
+            .Where(x => IsHome(x.match))
+            .OrderByDescending(x => x.match.same)
+            .ThenByDescending(x => x.match.same == 0 ? x.match.kind : 0)
+            .ThenBy(x => x.box.Index)
+            .Select(x => new PutAwayStep { Item = item, To = x.box, Why = x.match.same > 0 ? "same item" : "same kind" });
+
+    public static IEnumerable<Box> OverflowBoxes(IEnumerable<Box> boxes) => boxes.Where(box => !box.IsFridge);
+
+    public static bool CanStore(Box box, string id, int category) => !box.IsFridge || IsHome(Match(box, id, category));
+
+    private static (int same, int kind) Match(Box box, string id, int category) =>
+        (box.Stacks.Where(s => s.id == id).Sum(s => s.count),
+            CountsAsKind(category) ? box.Stacks.Count(s => s.category == category) : 0);
+
+    private static bool IsHome((int same, int kind) match) => match.same > 0 || match.kind >= MinKindStacks;
 
     /// <summary>The chests to visit, grouped by map: the current map first, then the farm, the farmhouse, then the rest by name.</summary>
     public static List<IGrouping<string, PutAwayStep>> ByMap(List<PutAwayStep> steps, string currentMap) =>

@@ -106,7 +106,7 @@ internal static class GiftIdeas
             }
             if (taste != Love && taste != Like)
                 continue;
-            int spare = BundleHelper.Spare(needs, item.QualifiedItemId, group.Select(f => (f.Item.Quality, f.Item.Stack)));
+            int spare = BundleHelper.Spare(needs, group.Select(f => f.Item));
             if (spare <= 0)
                 continue;
             bool discovered = Game1.player.hasGiftTasteBeenRevealed(npc, item.ItemId);
@@ -165,7 +165,7 @@ internal static class GiftIdeas
         return list;
     }
 
-    private static NPC? FindVillager(string name)
+    public static NPC? FindVillager(string name)
     {
         NPC? found = Game1.getCharacterFromName(name);
         if (found != null)

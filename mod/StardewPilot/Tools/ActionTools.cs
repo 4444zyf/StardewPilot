@@ -2,11 +2,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.Xna.Framework;
 using Newtonsoft.Json.Linq;
 using StardewPilot.Autopilot;
-using StardewPilot.Bridge;
 using StardewValley;
 using StardewValley.Internal;
 
@@ -18,7 +16,7 @@ internal static class ActionTools
     /// <summary>Every action job by name: its input schema and how to build it from arguments. Routines run their steps through these.</summary>
     public static readonly Dictionary<string, (JObject Schema, Func<JObject, Func<JobContext, IEnumerable>> Build)> Jobs = new(StringComparer.OrdinalIgnoreCase);
 
-    public static void Register(ToolRegistry registry, JobRunner runner, Macros macros)
+    public static void Register(ToolRegistry registry, JobRunner runner, Macros macros, Func<string?>? tooEarlyForBed = null)
     {
         void Action(string name, string description, JObject schema, Func<JObject, Func<JobContext, IEnumerable>> build)
         {
@@ -31,8 +29,7 @@ internal static class ActionTools
                 ReadOnly = false,
                 AsyncHandler = async args =>
                 {
-                    Task<JobResult> job = await MainThread.Run(() => runner.Start(name, build(args), args));
-                    JobResult result = await job;
+                    JobResult result = await runner.Start(name, build(args), args);
                     return result.ToJson();
                 },
             });
@@ -41,7 +38,7 @@ internal static class ActionTools
         JObject Tile(string what) => Schema.Integer(what);
 
         Action("walk_to",
-            "Walk the farmer to a map, a tile, or next to a villager. Crosses maps using doors and map edges, and respects shop hours. Give location (and optionally x, y), or npc.",
+            "Walk the farmer to a map, a tile, or next to a villager. Crosses maps using doors and map edges, and respects shop hours. Give location (and optionally x, y), or npc. A warp coordinate stops beside the warp; name the destination map to go through.",
             Schema.Object(
                 ("location", Schema.String("Map name, for example Town, SeedShop, Beach, FarmHouse. Defaults to the current map."), false),
                 ("x", Tile("Tile x in that map."), false),
@@ -82,20 +79,46 @@ internal static class ActionTools
             Schema.Object(
                 ("item", Schema.String("Item name, for example 'Cauliflower Seeds'."), true),
                 ("count", Schema.Integer("How many to buy."), true),
-                ("shop", Schema.Enum("Optional shop id. Default: the first shop that sells it.", "SeedShop", "Joja", "FishShop", "Blacksmith", "AnimalShop", "Saloon", "Carpenter", "Hospital"), false)),
+                ("shop", Schema.Enum("Optional shop id. Default: the first shop that sells it. Traveler is the Traveling Cart in the forest (Fridays and Sundays until 8pm).", "SeedShop", "Joja", "FishShop", "Blacksmith", "AnimalShop", "Saloon", "Carpenter", "Hospital", "Traveler"), false)),
             a => ctx => macros.Buy(ctx, a.Str("item")!, Math.Max(1, a.Int("count") ?? 1), a.Str("shop")));
 
+        Action("buy_backpack", I18n.Get("tool.buy-backpack"), Schema.Object(), _ => macros.BuyBackpack);
+
+        Action("craft_items", I18n.Get("planner.tool-craft"),
+            Schema.Object(
+                ("item", Schema.String(I18n.Get("planner.arg-item")), true),
+                ("count", Schema.Integer(I18n.Get("planner.arg-count")), true)),
+            a =>
+            {
+                string? item = a["item"]?.Type == JTokenType.String ? a.Value<string>("item") : null;
+                if (string.IsNullOrWhiteSpace(item))
+                    throw new ToolError(I18n.Get("planner.craft-item"));
+                if (a["count"]?.Type != JTokenType.Integer || a.Int("count") is not int count || count <= 0)
+                    throw new ToolError(I18n.Get("planner.craft-count"));
+                return ctx => macros.CraftItems(ctx, item, count);
+            });
+
+        Action("donate_to_bundle", I18n.Get("tool.donate-to-bundle"),
+            Schema.Object(
+                ("bundleIndex", Schema.Integer("Bundle index from list_campaigns or get_bundle_plan."), true),
+                ("item", Schema.String("Backpack item name or qualified ID. Omit for a Vault payment."), false)),
+            a => ctx => macros.DonateToBundle(ctx, a.Int("bundleIndex") ?? -1, a.Str("item")));
+
         Action("ship_items",
-            "Put items from the backpack into the farm's shipping bin (sold overnight). Always asks the player first unless they gave standing permission. Keeps one of any item a Community Center bundle still needs unless includeBundleItems is true.",
+            "Put items from the backpack into the farm's shipping bin (sold overnight). Always asks the player first unless they gave standing permission. Keeps one of any item a Community Center bundle still needs, or the full required count for active bundle campaigns, unless includeBundleItems is true.",
             Schema.Object(
                 ("items", Schema.Array(Schema.Object(
                     ("item", Schema.String("Item name."), true),
                     ("count", Schema.Integer("How many. Default all."), false)), "Items to ship."), true),
                 ("includeBundleItems", Schema.Boolean("Also ship items a bundle still needs. Default false."), false)),
-            a => ctx => macros.Ship(ctx, ((a["items"] as JArray) ?? new JArray()).OfType<JObject>().Select(o => (o.Str("item") ?? "", o.Int("count"))).ToList(), a.Bool("includeBundleItems") ?? false));
+            a =>
+            {
+                List<(string item, int? count)> items = ItemCounts(a["items"]); // checked before a job starts
+                return ctx => macros.Ship(ctx, items, a.Bool("includeBundleItems") ?? false);
+            });
 
         Action("store_in_chest",
-            "Put items from the backpack into a chest (the nearest one in the map, or the one at x, y).",
+            "Put items from the backpack into a chest (the nearest one in the map, or the one at x, y). Whole stacks: every stack of each named item goes in.",
             Schema.Object(
                 ("items", Schema.Array(Schema.String("Item name."), "Items to store."), false),
                 ("allButTools", Schema.Boolean("Store everything except tools."), false),
@@ -103,11 +126,18 @@ internal static class ActionTools
                 ("x", Tile("Chest tile x."), false),
                 ("y", Tile("Chest tile y."), false),
                 ("chest", Schema.String("A chest id saved in a routine (routines use it; leave it out)."), false)),
-            a => ctx => macros.Store(ctx, (a["items"] as JArray)?.Select(t => t.ToString()).ToList(), a.Bool("allButTools") ?? false, a.Int("x") is int x && a.Int("y") is int y ? new Point(x, y) : null, a.Str("location"), a.Str("chest")));
+            a =>
+            {
+                // Names; {"item": name} entries are accepted too (counts are ignored: whole stacks are stored).
+                List<string>? names = a["items"] is JArray ? ItemCounts(a["items"], "store").Select(x => x.item).ToList() : null;
+                if (names == null && a.Bool("allButTools") != true)
+                    throw new ToolError("Give items, or allButTools: true.");
+                return ctx => macros.Store(ctx, names, a.Bool("allButTools") ?? false, a.Int("x") is int x && a.Int("y") is int y ? new Point(x, y) : null, a.Str("location"), a.Str("chest"));
+            });
 
         Action("put_things_away",
             "Put the backpack's items away into the player's own chests and fridges, the way the player already sorts them: each item goes to the chest that already holds most of it, " +
-            "else to the chest holding most items of its kind. Items no chest has a kind for stay, and so do tools, the toolbar row (first 12 slots, unless includeToolbar) and the item in hand. " +
+            "else to the chest holding most items of its kind. If no matching chest has room, use the nearest owned chest with a free slot. Tools, the toolbar row (first 12 slots, unless includeToolbar), and the item in hand stay. " +
             "Mini-shipping bins, hoppers and Junimo chests are never used. Reports what went where and what stayed.",
             Schema.Object(
                 ("includeToolbar", Schema.Boolean("Also put away items in the toolbar row. Default false."), false),
@@ -143,19 +173,19 @@ internal static class ActionTools
             Schema.Object(
                 ("location", Schema.String("Map with water, for example Beach, Forest, Mountain, Town. Default the current map."), false),
                 ("catches", Schema.Integer("How many fish to catch. Default 3."), false)),
-            a => ctx => Fishing.Fish(ctx, macros.Config, a.Str("location"), Math.Clamp(a.Int("catches") ?? 3, 1, 30)));
+            a => ctx => Fishing.Fish(ctx, macros, a.Str("location"), Math.Clamp(a.Int("catches") ?? 3, 1, 30)));
 
         Action("explore_mines",
             "Go down into the mines a number of floors: takes ladders, breaks rocks with the pickaxe to find them, and fights monsters next to the farmer with the weapon. Stops when health or energy is low.",
             Schema.Object(("floors", Schema.Integer("How many floors to go down. Default 3."), false)),
             a => ctx => Mining.Descend(ctx, macros.Config, Math.Clamp(a.Int("floors") ?? 3, 1, 20)));
 
-        var chores = new Chores(() => macros.Config);
+        var chores = new Chores(macros);
 
         Action("tend_animals",
             "Look after the farm animals in one building or all: pick up produce on the floor, empty the auto-grabber, put out hay from the hopper (unless the building feeds itself), " +
             "pet every animal not petted today (and the cat or dog when all buildings are tended), and milk or shear the ones with produce ready when the farmer has the Milk Pail or Shears. Animals out on the farm are visited too. " +
-            "Refuses after 7pm (animals are asleep). Buying hay is a separate buy_items call.",
+            "Stores spare hay in a silo with room. Refuses after 7pm (animals are asleep). Buying hay is a separate buy_items call.",
             Schema.Object(("building", Schema.String("Only this building, for example Coop or Barn. Default all animal buildings."), false)),
             a => ctx => chores.TendAnimals(ctx, a.Str("building")));
 
@@ -171,7 +201,7 @@ internal static class ActionTools
         Action("go_to_bed",
             "Walk home and go to sleep, ending the day (the game saves overnight).",
             Schema.Object(),
-            _ => ctx => macros.GoToBed(ctx));
+            _ => ctx => tooEarlyForBed?.Invoke() is { } why ? Refuse(why) : macros.GoToBed(ctx));
 
         Action("use_tool",
             "Low-level fallback: walk next to a tile in the current map and use a tool on it (Axe, Hoe, Pickaxe, Watering Can, Scythe). " +
@@ -248,4 +278,35 @@ internal static class ActionTools
         "iridium" => 4,
         _ => 0,
     };
+
+    /// <summary>A job that fails at once with the reason (a guard said no).</summary>
+    private static IEnumerable Refuse(string why)
+    {
+        throw JobContext.Fail(why);
+#pragma warning disable CS0162 // makes this an iterator, so the reason reaches the job's result
+        yield break;
+#pragma warning restore CS0162
+    }
+
+    /// <summary>
+    /// A list of items with optional counts: [{"item":"Salmon","count":2}] or plain names ["Salmon"]. Anything else is an
+    /// error that says so, never a silently empty list (callers without a schema check sent plain names and were told
+    /// "Nothing to ship").
+    /// </summary>
+    private static List<(string item, int? count)> ItemCounts(JToken? token, string verb = "ship")
+    {
+        var list = new List<(string item, int? count)>();
+        foreach (JToken t in token as JArray ?? new JArray())
+        {
+            if (t is JValue { Type: JTokenType.String } v && v.Value<string>() is { Length: > 0 } name)
+                list.Add((name, null));
+            else if (t is JObject o && o.Str("item") is { Length: > 0 } item)
+                list.Add((item, o.Int("count")));
+            else
+                throw new ToolError($"items: each entry must be an item name or {{\"item\": name, \"count\": n}}; got {t.ToString(Newtonsoft.Json.Formatting.None)}.");
+        }
+        if (list.Count == 0)
+            throw new ToolError($"items: list at least one item to {verb}.");
+        return list;
+    }
 }

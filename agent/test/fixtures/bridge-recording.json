@@ -75,6 +75,18 @@
         }
       },
       {
+        "name": "end_holiday",
+        "description": "End a holiday at the player’s request.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      {
         "name": "get_bundles",
         "description": "Community Center bundles the farmer can see: each room's bundles with items still needed and items already given. Returns why if bundles are not visible yet or the farm chose Joja.",
         "inputSchema": {
@@ -398,6 +410,18 @@
         }
       },
       {
+        "name": "resume_holiday",
+        "description": "Call only when the player explicitly asks in chat to resume a paused holiday. The player must then confirm in game.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      {
         "name": "set_self_play",
         "description": "Start or stop self-play, where you play by yourself toward a standing goal. Only when the player asks. Optionally set the goal in plain language; without one, follow the default first-year checklist.",
         "inputSchema": {
@@ -463,6 +487,62 @@
         }
       },
       {
+        "name": "start_holiday",
+        "description": "Propose a holiday for the player to approve.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "last_day": {
+              "type": "string",
+              "description": "Inclusive last day."
+            },
+            "goal": {
+              "type": "string",
+              "description": "The player’s goal."
+            },
+            "ship": {
+              "type": "boolean",
+              "description": "May ship surplus."
+            },
+            "gifts": {
+              "type": "boolean",
+              "description": "May give gifts."
+            },
+            "donate": {
+              "type": "boolean",
+              "description": "May donate to bundles."
+            },
+            "gold_cap": {
+              "type": "integer",
+              "description": "Total spending cap."
+            },
+            "keep_floor": {
+              "type": "boolean",
+              "description": "Keep the starting stock."
+            },
+            "protected_items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "Qualified item id."
+              }
+            },
+            "token_cap": {
+              "type": "integer",
+              "description": "Total token cap."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "last_day",
+            "goal"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      {
         "name": "stop_autopilot",
         "description": "Stop whatever the autopilot is doing and hand control back to the player.",
         "inputSchema": {
@@ -505,6 +585,219 @@
               "description": "Chest tile y."
             }
           },
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      {
+        "name": "craft_items",
+        "description": "Craft a learned recipe from the backpack and eligible Farm map chests, with permission before using chest materials.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "item": {
+              "type": "string",
+              "description": "Item name or qualified ID."
+            },
+            "count": {
+              "type": "integer",
+              "description": "Minimum number of output items."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "item",
+            "count"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      {
+        "name": "get_farm_layout",
+        "description": "Read a farm rectangle.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "integer"
+            },
+            "y": {
+              "type": "integer"
+            },
+            "width": {
+              "type": "integer"
+            },
+            "height": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      {
+        "name": "plan_sprinkler_grid",
+        "description": "Draft a sprinkler grid.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "integer"
+            },
+            "y": {
+              "type": "integer"
+            },
+            "width": {
+              "type": "integer"
+            },
+            "height": {
+              "type": "integer"
+            },
+            "sprinkler": {
+              "type": "string",
+              "enum": [
+                "basic",
+                "quality",
+                "iridium"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "allowTrees": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height",
+            "sprinkler"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      {
+        "name": "plan_path",
+        "description": "Draft a path.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "integer"
+                },
+                "y": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "x",
+                "y"
+              ]
+            },
+            "to": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "integer"
+                },
+                "y": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "x",
+                "y"
+              ]
+            },
+            "width": {
+              "type": "integer"
+            },
+            "item": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "allowTrees": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to",
+            "width",
+            "item"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      {
+        "name": "get_plan",
+        "description": "Show the current farm plan.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      {
+        "name": "approve_plan",
+        "description": "Ask the player to approve the plan.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      {
+        "name": "build_plan",
+        "description": "Build the approved farm plan.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "annotations": {
+          "readOnlyHint": false
+        }
+      },
+      {
+        "name": "discard_plan",
+        "description": "Discard the plan.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
           "additionalProperties": false
         },
         "annotations": {
@@ -652,6 +945,79 @@
             "plan": {
               "type": "string",
               "description": "Short ordered list, one task per line."
+            },
+            "forecast": {
+              "type": "object",
+              "properties": {
+                "gold": {
+                  "type": "object",
+                  "properties": {
+                    "low": {
+                      "type": "integer",
+                      "description": "Lower bound in gold."
+                    },
+                    "expected": {
+                      "type": "integer",
+                      "description": "Expected gold change."
+                    },
+                    "high": {
+                      "type": "integer",
+                      "description": "Upper bound in gold."
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "low",
+                    "expected",
+                    "high"
+                  ]
+                },
+                "jobs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "Job tool name.",
+                    "enum": [
+                      "walk_to",
+                      "water_crops",
+                      "harvest_crops",
+                      "plant_seeds",
+                      "collect_forage",
+                      "buy_items",
+                      "buy_backpack",
+                      "craft_items",
+                      "donate_to_bundle",
+                      "ship_items",
+                      "store_in_chest",
+                      "put_things_away",
+                      "take_from_chest",
+                      "talk_to",
+                      "give_gift",
+                      "fish",
+                      "explore_mines",
+                      "tend_animals",
+                      "tend_machines",
+                      "go_to_bed",
+                      "use_tool",
+                      "clear_way",
+                      "interact",
+                      "run_routine",
+                      "build_plan"
+                    ]
+                  },
+                  "description": "Jobs planned today."
+                },
+                "risk": {
+                  "type": "string",
+                  "description": "One short sentence on the most likely risk."
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "gold",
+                "jobs",
+                "risk"
+              ]
             }
           },
           "additionalProperties": false,
@@ -706,6 +1072,24 @@
     ]
   },
   "tools/call": {
+    "build_plan": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"summary\":\"Placed 5, tilled 12, cleared 2, crafted 5.\",\"details\":{\"placed\":5,\"tilled\":12,\"cleared\":2,\"crafted\":5,\"state\":\"paused\",\"missing\":[]},\"result\":\"partial\"}"
+        }
+      ],
+      "isError": false
+    },
+    "craft_items": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"result\":\"done\",\"summary\":\"Crafted Sprinkler ×1.\",\"details\":{\"crafted\":[{\"id\":\"(O)599\",\"item\":\"Sprinkler\",\"count\":1}],\"consumed\":[{\"id\":\"(O)334\",\"item\":\"Copper Bar\",\"from\":\"Chest\",\"tile\":{\"x\":64,\"y\":15},\"quality\":0,\"count\":1},{\"id\":\"(O)335\",\"item\":\"Iron Bar\",\"from\":\"Backpack\",\"quality\":0,\"count\":1}],\"recipeCraftedCount\":1}}"
+        }
+      ],
+      "isError": false
+    },
     "get_status": {
       "content": [
         {

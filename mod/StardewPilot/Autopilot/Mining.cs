@@ -31,7 +31,7 @@ internal static class Mining
             Point? entrance = FindAction(Game1.currentLocation, a => a == "Mine" || a == "NextMineLevel");
             if (entrance is not { } door)
                 throw JobContext.Fail(I18n.Get("fail.no-way-down"));
-            foreach (object? s in Navigation.WalkWithinMap(ctx, door, adjacent: true))
+            foreach (object? s in Navigation.WalkWithinMap(ctx, Game1.currentLocation, door, adjacent: true))
                 yield return s;
             ctx.ExpectingMenu = true;
             Actions.Interact(door);
@@ -52,24 +52,53 @@ internal static class Mining
 
         int startLevel = ((MineShaft)Game1.currentLocation).mineLevel;
         int brokenRocks = 0, monstersHit = 0;
+        // Monsters the sword does not hurt (a rock crab in its shell): after a few swings that change nothing, leave them
+        // alone. Swinging at one for ever once held the job on one tile for three game hours.
+        var swings = new Dictionary<Monster, (int count, int health)>();
+        var ignored = new HashSet<Monster>();
         while (Game1.currentLocation is MineShaft shaft && shaft.mineLevel < startLevel + floors)
         {
             Farmer p = Game1.player;
-            if (p.health < p.maxHealth * 0.3f)
-                throw JobContext.Partial($"Health is low ({p.health}/{p.maxHealth}); stopped on floor {shaft.mineLevel}. Eat something or leave the mines.");
-            if (p.Stamina <= Actions.EnergyReserve(cfg) + 4)
-                throw JobContext.Partial($"Energy is low; stopped on floor {shaft.mineLevel}.");
+            bool hurt = p.health < p.maxHealth * 0.3f, tired = p.Stamina <= Actions.EnergyReserve(cfg) + 4;
+            if (hurt || tired)
+            {
+                // Monsters keep moving while the agent thinks about the next step (only the clock is held): leave the floor
+                // first, so a weak farmer is not left among them. Leaving the mines here once cost a collapse.
+                int level = shaft.mineLevel;
+                foreach (object? s in Navigation.LeaveMine(ctx, shaft))
+                    yield return s;
+                throw JobContext.Partial(hurt
+                    ? $"Health is low ({p.health}/{p.maxHealth}): stopped on floor {level} and left the mines."
+                    : $"Energy is low: stopped on floor {level} and left the mines.");
+            }
 
             // Fight anything next to us first.
-            Monster? close = shaft.characters.OfType<Monster>().Where(m => !m.IsInvisible && m.Health > 0)
+            Monster? close = shaft.characters.OfType<Monster>().Where(m => !m.IsInvisible && m.Health > 0 && !ignored.Contains(m))
                 .OrderBy(m => Vector2.Distance(m.Tile, p.Tile)).FirstOrDefault();
-            if (close != null && weapon != null && Vector2.Distance(close.Tile, p.Tile) <= 1.6f)
+            // A sword hits in front of the farmer: face the monster along the larger distance, and swing only when it is
+            // within reach that way. A diagonal neighbour is never hit (793 swings at one slime once, before this).
+            Vector2 gap = close == null ? Vector2.Zero : close.GetBoundingBox().Center.ToVector2() - p.GetBoundingBox().Center.ToVector2();
+            bool sideways = Math.Abs(gap.X) >= Math.Abs(gap.Y);
+            bool inReach = close != null && (sideways ? Math.Abs(gap.X) <= 112 && Math.Abs(gap.Y) <= 56 : Math.Abs(gap.Y) <= 112 && Math.Abs(gap.X) <= 56);
+            if (close != null && weapon != null && inReach)
             {
                 p.CurrentToolIndex = p.Items.IndexOf(weapon);
-                Actions.Face(close.TilePoint);
-                foreach (object? st in Actions.UseTool(ctx, cfg, weapon, close.TilePoint))
+                Point front = sideways ? new Point(p.TilePoint.X + Math.Sign(gap.X), p.TilePoint.Y) : new Point(p.TilePoint.X, p.TilePoint.Y + Math.Sign(gap.Y));
+                Actions.Face(front);
+                int before = close.Health;
+                foreach (object? st in Actions.UseTool(ctx, cfg, weapon, front))
                     yield return st;
                 monstersHit++;
+                ctx.Log($"swing at {close.Name} gap ({gap.X:0},{gap.Y:0}) facing {p.FacingDirection}: health {before} -> {close.Health}");
+                var (count, health) = swings.TryGetValue(close, out var seen) ? seen : (0, before);
+                count = close.Health < health ? 0 : count + 1;
+                swings[close] = (count, Math.Min(health, close.Health));
+                if (count >= 6)
+                {
+                    ignored.Add(close);
+                    ctx.Log($"the sword does not hurt {close.Name} at ({close.TilePoint.X},{close.TilePoint.Y}); leaving it alone");
+                    ctx.Problems.Add($"Left a {close.displayName} alone on floor {shaft.mineLevel}: the sword did not hurt it.");
+                }
                 ctx.Progress($"fighting on floor {shaft.mineLevel}");
                 continue;
             }
@@ -80,11 +109,11 @@ internal static class Mining
             {
                 int level = shaft.mineLevel;
                 bool reached = true;
-                IEnumerator walk = Navigation.WalkWithinMap(ctx, down, adjacent: true).GetEnumerator();
+                IEnumerator walk = Navigation.WalkWithinMap(ctx, shaft, down, adjacent: true).GetEnumerator();
                 while (true)
                 {
                     bool more;
-                    try { more = walk.MoveNext(); } catch (JobStop) { reached = false; break; }
+                    try { more = walk.MoveNext(); } catch (JobStop stop) when (!stop.UnexpectedWarp) { reached = false; break; }
                     if (!more) break;
                     yield return walk.Current;
                 }
@@ -109,11 +138,11 @@ internal static class Mining
             foreach (Point rock in rocks)
             {
                 bool reached = true;
-                IEnumerator walk = Navigation.WalkWithinMap(ctx, rock, adjacent: true).GetEnumerator();
+                IEnumerator walk = Navigation.WalkWithinMap(ctx, shaft, rock, adjacent: true).GetEnumerator();
                 while (true)
                 {
                     bool more;
-                    try { more = walk.MoveNext(); } catch (JobStop) { reached = false; break; }
+                    try { more = walk.MoveNext(); } catch (JobStop stop) when (!stop.UnexpectedWarp) { reached = false; break; }
                     if (!more) break;
                     yield return walk.Current;
                 }
@@ -134,6 +163,9 @@ internal static class Mining
         ctx.Report["floor"] = (Game1.currentLocation as MineShaft)?.mineLevel;
         ctx.Report["deepestFloorEver"] = Game1.player.deepestMineLevel;
         ctx.Report["rocksBroken"] = brokenRocks;
+        ctx.ReportSummary = Game1.currentLocation is MineShaft finalFloor
+            ? I18n.Get("job.mined-floor", new { floor = finalFloor.mineLevel, count = brokenRocks })
+            : I18n.Get("job.mined", new { count = brokenRocks });
         ctx.Report["swingsAtMonsters"] = monstersHit;
         ctx.Report["health"] = $"{Game1.player.health}/{Game1.player.maxHealth}";
         ctx.Report["energy"] = (int)Game1.player.Stamina;

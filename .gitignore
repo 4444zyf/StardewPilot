@@ -24,3 +24,6 @@ config.json
 .DS_Store
 Thumbs.db
 .wrangler/
+
+# Local self-play artifacts
+/runs/

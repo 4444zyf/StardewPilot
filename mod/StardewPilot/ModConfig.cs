@@ -15,6 +15,9 @@ public sealed class ModConfig
     /// <summary>Key that opens the private copilot chat.</summary>
     public SButton ChatKey { get; set; } = SButton.F8;
 
+    /// <summary>Show or hide the current map's plan preview.</summary>
+    public SButton PlanGhostsKey { get; set; } = SButton.F6;
+
     /// <summary>How often the copilot speaks up on its own: Off, Important, or Talkative.</summary>
     public Chattiness Chattiness { get; set; } = Chattiness.Important;
 
@@ -42,6 +45,17 @@ public sealed class ModConfig
     /// <summary>Self-play: the agent plays by itself toward a standing goal.</summary>
     public SelfPlayConfig SelfPlay { get; set; } = new();
 
+    /// <summary>Score the copilot’s daily gold forecast.</summary>
+    public bool Forecast { get; set; } = true;
+
+    /// <summary>Take a whole-farm screenshot on the first morning visit each day.</summary>
+    public bool FarmFilm { get; set; }
+
+    /// <summary>Keep single-player mornings for replay and deliver comparison letters.</summary>
+    public bool WhatIf { get; set; } = true;
+    public bool TodaysFinds { get; set; } = true;
+    public OtherYouConfig OtherYou { get; set; } = new();
+
     /// <summary>Watching what the player does to learn their habits.</summary>
     public ApprenticeConfig Apprentice { get; set; } = new();
 
@@ -51,8 +65,34 @@ public sealed class ModConfig
     /// <summary>One-click start: launch the pi agent together with the game.</summary>
     public LauncherConfig Launcher { get; set; } = new();
 
+    public FarmhandConfig Farmhand { get; set; } = new();
+
+    internal Memory.HolidaySession? Holiday { get; set; }
+    internal bool IsUnattended => this.SelfPlay.Unattended || this.Holiday?.Active == true;
+
+    internal Farmhands.FarmhandPermissions? InvitedFarmhandPermissions { get; set; }
+
     /// <summary>Developer options. Leave at defaults for normal play.</summary>
     public DevConfig Dev { get; set; } = new();
+}
+
+public sealed class FarmhandConfig
+{
+    public bool AutoJoin { get; set; }
+    public string Host { get; set; } = "127.0.0.1";
+    public string Farmer { get; set; } = "";
+    public string GuestGameDir { get; set; } = "";
+    public string GuestConfigDir { get; set; } = "";
+    public string Display { get; set; } = "";
+}
+
+public sealed class OtherYouConfig
+{
+    /// <summary>Keep morning snapshots and deliver letters from finished replays.</summary>
+    public bool Enabled { get; set; } = false;
+
+    /// <summary>Add a shipping lesson when there is a large difference in what was shipped.</summary>
+    public bool WriteLessons { get; set; } = false;
 }
 
 public sealed class ApprenticeConfig
@@ -113,10 +153,31 @@ public sealed class SelfPlayConfig
 
     /// <summary>Self-play follows the habits the copilot learned by watching the player (the goal still leads).</summary>
     public bool FollowMyHabits { get; set; } = true;
+
+    /// <summary>
+    /// Nobody is at the keyboard (for example a run of many days). The mod closes the night screens, chooses professions,
+    /// clicks through dialogue and skippable events, stops waiting for the player after WaitForPlayerSeconds, rests instead
+    /// of switching off when there is nothing to do, and turns self-play back on after the game is loaded again.
+    /// Questions about shipping, selling, gifts and big purchases still count as "no" after two minutes: use
+    /// Autopilot.FullSelfPlay or AlwaysAllow for those.
+    /// </summary>
+    public bool Unattended { get; set; } = false;
+
+    /// <summary>Unattended: how long self-play waits for an answer after it got stuck twice, before it goes on by itself.</summary>
+    public int WaitForPlayerSeconds { get; set; } = 90;
+
+    /// <summary>In self-play the copilot does not go to bed before this time while it has a quarter of its energy or more.</summary>
+    public int EarliestBedTime { get; set; } = 1800;
+
+    /// <summary>Deliver a mailbox letter after a day with self-play jobs.</summary>
+    public bool MorningLetter { get; set; } = true;
 }
 
 public sealed class AutopilotConfig
 {
+    /// <summary>Inventory-full detours: off, store, or store-and-ship. When unset, use store in unattended self-play and off otherwise.</summary>
+    public string? MakeRoom { get; set; }
+
     /// <summary>Key that switches the autopilot on or off (and stops a running job).</summary>
     public SButton ToggleKey { get; set; } = SButton.F9;
 
@@ -135,6 +196,12 @@ public sealed class AutopilotConfig
     /// <summary>Full self-play: no confirmations at all (except other players' things in co-op).</summary>
     public bool FullSelfPlay { get; set; } = false;
 
+    /// <summary>
+    /// On your own farm, when trees close every way (wild trees spread), walking cuts the fewest trees needed to get
+    /// through, as a player would. Fruit trees and tapped trees are never cut. false: only clear_way cuts trees.
+    /// </summary>
+    public bool CutTreesInTheWay { get; set; } = true;
+
     /// <summary>Standing permissions, set here or by answering "don't ask again".</summary>
     public StandingPermissions AlwaysAllow { get; set; } = new();
 }
@@ -150,6 +217,9 @@ public sealed class StandingPermissions
 
 public sealed class DevConfig
 {
+    /// <summary>Register the planner spike's manual test tools at startup.</summary>
+    public bool PlannerSpike { get; set; } = false;
+
     /// <summary>Save folder name to load automatically at the title screen (for example Test_454395324). Empty to disable.</summary>
     public string AutoLoadSave { get; set; } = "";
 

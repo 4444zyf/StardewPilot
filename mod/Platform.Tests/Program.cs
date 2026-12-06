@@ -9,6 +9,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using StardewPilot.Bridge;
 using StardewPilot.Platform;
 
 // Tests for the mod's operating-system code. A tiny runner with no packages: it prints PASS/FAIL per test and
@@ -29,6 +30,26 @@ string Temp(string label)
     Directory.CreateDirectory(dir);
     return dir;
 }
+
+TestAsync("bridge: expired queued calls fail without running and fresh calls still drain", async () =>
+{
+    int executions = 0;
+    long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    Task<int> expired = MainThread.Run(() => ++executions, deadlineUnixMs: now + 40);
+    Task<int> fresh = MainThread.Run(() => ++executions, deadlineUnixMs: now + 120_000);
+    Task<int> legacy = MainThread.Run(() => ++executions);
+    Check(!expired.IsCompleted && !fresh.IsCompleted && executions == 0, "calls wait for the game tick");
+
+    await Task.Delay(80);
+    MainThread.Drain();
+    try
+    {
+        await expired;
+        throw new Exception("expired call completed without an error");
+    }
+    catch (QueuedToolExpiredException) { }
+    Check(await fresh == 1 && await legacy == 2 && executions == 2, "only fresh and legacy calls executed");
+});
 
 // ---------------- config folder ----------------
 
@@ -236,6 +257,20 @@ Test("pilot_diagnose: no token, key or settings link in the report", () =>
 });
 
 I18nTests.UseEnglish();
+Test("shop counter lookup supports the vanilla Saloon and directional OpenShop actions", () =>
+{
+    string[] ActionAt(int x, int y) => (x, y) switch
+    {
+        (1, 1) => new[] { "Message", "Saloon.1" },
+        (2, 2) => new[] { "OpenShop" },
+        (3, 3) => new[] { "OpenShop", "FishShop", "left" },
+        (10, 19) or (11, 19) or (14, 19) => new[] { "Saloon" },
+        _ => Array.Empty<string>(),
+    };
+    Check(StardewPilot.Autopilot.ShopCounter.Find("saloon", 15, 25, ActionAt) == (10, 19, 10, 20), "Saloon opens from below its legacy counter");
+    Check(StardewPilot.Autopilot.ShopCounter.Find("FishShop", 15, 25, ActionAt) == (3, 3, 2, 3), "OpenShop respects the specified side");
+    Check(StardewPilot.Autopilot.ShopCounter.Find("Joja", 15, 25, ActionAt) == null, "unrelated actions do not match");
+});
 foreach (var (name, run) in I18nTests.All())
     Test(name, run);
 foreach (var (name, run) in ApprenticeTests.All())
@@ -244,6 +279,45 @@ foreach (var (name, run) in LessonTests.All())
     Test(name, run);
 foreach (var (name, run) in ScheduleTests.All())
     Test(name, run);
+foreach (var (name, run) in TroubleTests.All())
+    Test(name, run);
+foreach (var (name, run) in BedtimeTests.All())
+    Test(name, run);
+foreach (var (name, run) in DayRecordTests.All())
+    Test(name, run);
+foreach (var (name, run) in LearnedRoutineTests.All())
+    Test(name, run);
+foreach (var (name, run) in CampaignTests.All())
+    Test(name, run);
+foreach (var (name, run) in FarmhandTests.All())
+    Test(name, run);
+foreach (var (name, run) in OtherYouTests.All())
+    Test(name, run);
+foreach (var (name, run) in WhatIfTests.All())
+    Test(name, run);
+foreach (var (name, run) in HolidayForecastTests.All())
+    Test(name, run);
+foreach (var (name, run) in PlannerTests.All())
+    Test(name, run);
+
+Test("walking: a forage approach goes around an unplanned warp", () =>
+{
+    var start = (X: 10, Y: 23);
+    var forage = (X: 8, Y: 23);
+    var warp = (X: 9, Y: 23);
+    int? Walkable((int X, int Y) tile) => tile.X is >= 7 and <= 10 && tile.Y is >= 22 and <= 24 && tile != forage ? 1 : null;
+
+    var approach = StardewPilot.Autopilot.TilePath.Find(start, forage, adjacent: true, tile => tile == warp, Walkable);
+    Check(approach is { Count: 3 } && !approach.Contains(warp), "approach should detour to a safe adjacent tile");
+    Check(StardewPilot.Autopilot.TilePath.Find(start, warp, adjacent: false, tile => tile == warp, Walkable) == null,
+        "a normal walk cannot end on a warp");
+    var approachWarp = StardewPilot.Autopilot.TilePath.Find((9, 25), warp, adjacent: true, tile => tile == warp, Walkable);
+    Check(approachWarp?.SequenceEqual(new[] { (9, 24) }) == true, "a coordinate walk can stop beside a warp");
+    var plannedExit = StardewPilot.Autopilot.TilePath.Find(start, warp, adjacent: false, tile => false, Walkable);
+    Check(plannedExit?.SequenceEqual(new[] { warp }) == true, "the route may step onto its planned exit");
+    var moveOffWarp = StardewPilot.Autopilot.TilePath.Find(warp, forage, adjacent: true, tile => tile == warp, Walkable);
+    Check(moveOffWarp is { Count: > 0 } && !moveOffWarp.Contains(warp), "a warp arrival tile is not a safe place to finish an approach");
+});
 
 int failed = 0;
 foreach (var (name, run) in tests)

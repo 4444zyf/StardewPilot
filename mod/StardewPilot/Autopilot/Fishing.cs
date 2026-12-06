@@ -18,8 +18,9 @@ namespace StardewPilot.Autopilot;
 /// </summary>
 internal static class Fishing
 {
-    public static IEnumerable Fish(JobContext ctx, ModConfig cfg, string? location, int catches)
+    public static IEnumerable Fish(JobContext ctx, Macros macros, string? location, int catches)
     {
+        ModConfig cfg = macros.Config;
         FishingRod rod = Actions.FindTool<FishingRod>() ?? throw JobContext.Fail(I18n.Get("fail.no-rod"));
         GameLocation loc = StateTools.ResolveLocation(location);
         foreach (object? s in Navigation.WalkTo(ctx, loc.NameOrUniqueName, null))
@@ -33,6 +34,7 @@ internal static class Fishing
         ctx.Log($"fishing spots: {string.Join(", ", spots.Take(5).Select(sp => $"({sp.stand.X},{sp.stand.Y}) dir {sp.dir}"))}");
 
         var caught = new List<string>();
+        ctx.Report["caught"] = caught.GroupBy(n => n).Select(g => $"{g.Key} x{g.Count()}");
         int spotIndex = 0, misses = 0;
         bool standing = false;
         while (caught.Count < catches)
@@ -40,7 +42,16 @@ internal static class Fishing
             if (Game1.player.Stamina <= Actions.EnergyReserve(cfg) + 8)
                 throw JobContext.Partial($"Stopped fishing to keep energy in reserve after {caught.Count} catches.");
             if (Game1.player.isInventoryFull())
-                throw JobContext.Partial($"The backpack is full after {caught.Count} catches.");
+            {
+                foreach (object? step in macros.MakeRoom(ctx))
+                    yield return step;
+                if (Game1.player.isInventoryFull())
+                {
+                    ctx.StopForFullBackpack();
+                    throw JobContext.Partial(I18n.Get("fail.fish-full", new { count = caught.Count }));
+                }
+                standing = false;
+            }
             if (spotIndex >= spots.Count || misses >= 4)
                 break;
 
@@ -48,12 +59,12 @@ internal static class Fishing
             if (!standing)
             {
                 bool reached = true;
-                IEnumerator walk = Navigation.WalkWithinMap(ctx, stand, adjacent: false).GetEnumerator();
+                IEnumerator walk = Navigation.WalkWithinMap(ctx, loc, stand, adjacent: false).GetEnumerator();
                 while (true)
                 {
                     bool more;
                     try { more = walk.MoveNext(); }
-                    catch (JobStop) { reached = false; break; }
+                    catch (JobStop stop) when (!stop.UnexpectedWarp) { reached = false; break; }
                     if (!more) break;
                     yield return walk.Current;
                 }
@@ -77,9 +88,13 @@ internal static class Fishing
             ctx.Log($"cast from ({Game1.player.TilePoint.X},{Game1.player.TilePoint.Y}) facing {Game1.player.FacingDirection}: fishing={rod.isFishing} timing={rod.isTimingCast} casting={rod.isCasting} inAir={rod.castedButBobberStillInAir} usingTool={Game1.player.UsingTool} tool={Game1.player.CurrentTool?.Name}");
             if (!rod.isFishing)
             {
-                // The bobber did not land in fishable water: try the next spot.
+                // The bobber did not land in fishable water: try a spot on other water. The neighbours of a spot that
+                // missed usually face the same unfishable stretch (four misses in a row there ended the job before).
                 foreach (object? s in WaitForFarmerFree(ctx)) yield return s;
+                Point missed = stand;
                 spotIndex++; standing = false; misses++;
+                while (spotIndex < spots.Count && Math.Abs(spots[spotIndex].stand.X - missed.X) + Math.Abs(spots[spotIndex].stand.Y - missed.Y) <= 6)
+                    spotIndex++;
                 continue;
             }
 
@@ -164,10 +179,11 @@ internal static class Fishing
         }
         ctx.ExpectingMenu = false;
         InputSim.ReleaseAll();
-        ctx.Report["caught"] = caught.GroupBy(n => n).Select(g => $"{g.Key} x{g.Count()}");
         ctx.Report["energy"] = (int)Game1.player.Stamina;
         if (caught.Count < catches)
             ctx.Problems.Add($"Caught {caught.Count} of {catches}; the fish got away or no spot worked.");
+        if (caught.Count > 0)
+            ctx.ReportSummary = I18n.Get("job.caught", new { items = I18n.List(caught.GroupBy(n => n).Select(g => $"{g.Key} ×{g.Count()}")) });
     }
 
     /// <summary>What the game does when the player clicks while the line is out: strike if a fish nibbles, else reel in.</summary>
@@ -215,6 +231,6 @@ internal static class Fishing
         HashSet<Point> reachable = Navigation.ReachableTiles(loc);
         DebugInfo = $"{spots.Count} shore spots, none reachable from ({me.X},{me.Y})";
         return spots.Where(s => reachable.Contains(s.Item1))
-            .OrderBy(s => Math.Abs(s.Item1.X - me.X) + Math.Abs(s.Item1.Y - me.Y)).Take(6).ToList();
+            .OrderBy(s => Math.Abs(s.Item1.X - me.X) + Math.Abs(s.Item1.Y - me.Y)).Take(40).ToList();
     }
 }

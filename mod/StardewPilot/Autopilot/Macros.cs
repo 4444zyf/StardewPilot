@@ -6,6 +6,7 @@ using Microsoft.Xna.Framework;
 using StardewModdingAPI;
 using StardewPilot.Apprentice.Model;
 using StardewPilot.Guide;
+using StardewPilot.Memory;
 using StardewPilot.Tools;
 using StardewValley;
 using StardewValley.Network;
@@ -25,20 +26,25 @@ namespace StardewPilot.Autopilot;
 /// Deterministic multi-step tasks. The model chooses what to do; these do it the way a player would:
 /// walking, spending energy and time, and using the game's own code for every action.
 /// </summary>
-internal sealed class Macros
+internal sealed partial class Macros
 {
     private readonly Func<ModConfig> config;
     private readonly IModHelper helper;
 
-    public Macros(Func<ModConfig> config, IModHelper helper)
+    private readonly Func<bool> unattendedSelfPlay;
+
+    public Macros(Func<ModConfig> config, IModHelper helper, Func<bool>? unattendedSelfPlay = null, MemoryStore? memory = null)
     {
         this.config = config;
+        this.campaignMemory = memory;
         this.helper = helper;
+        this.unattendedSelfPlay = unattendedSelfPlay ?? (() => false);
     }
 
     private ModConfig Cfg => this.config();
 
     public ModConfig Config => this.config();
+    private bool UnattendedSelfPlay => this.Cfg.IsUnattended && this.unattendedSelfPlay();
 
     // ---------------------------------------------------------------- walking
 
@@ -52,12 +58,18 @@ internal sealed class Macros
             foreach (object? s in this.ApproachNpc(ctx, who))
                 yield return s;
             ctx.Report["arrivedNextTo"] = who.displayName;
+            ctx.ReportSummary = I18n.Get("job.arrived-next-to", new { name = who.displayName });
         }
         else
         {
             string target = location is { Length: > 0 } ? StateTools.ResolveLocation(location).NameOrUniqueName : Game1.currentLocation.NameOrUniqueName;
             foreach (object? s in Navigation.WalkTo(ctx, target, tile))
                 yield return s;
+            string place = Game1.currentLocation.DisplayName;
+            Point at = Game1.player.TilePoint;
+            ctx.ReportSummary = tile.HasValue
+                ? I18n.Get("job.arrived-tile", new { place, x = at.X, y = at.Y })
+                : I18n.Get("job.arrived", new { place });
         }
         ctx.Report["location"] = Game1.currentLocation.NameOrUniqueName;
         ctx.Report["tile"] = new { x = Game1.player.TilePoint.X, y = Game1.player.TilePoint.Y };
@@ -72,21 +84,25 @@ internal sealed class Macros
             {
                 foreach (object? s in Navigation.WalkTo(ctx, who.currentLocation.NameOrUniqueName, null))
                     yield return s;
+                if (who.currentLocation != Game1.currentLocation)
+                    continue;
             }
             Point target = who.TilePoint;
             Point me = Game1.player.TilePoint;
             if (Math.Abs(me.X - target.X) + Math.Abs(me.Y - target.Y) == 1)
                 yield break;
             // The villager may walk off (even to another map) while we approach: on failure, look again.
-            IEnumerator walk = Navigation.WalkWithinMap(ctx, target, adjacent: true).GetEnumerator();
+            IEnumerator walk = Navigation.WalkWithinMap(ctx, who.currentLocation, target, adjacent: true).GetEnumerator();
             while (true)
             {
                 bool more;
-                try { more = walk.MoveNext(); } catch (JobStop) { break; }
+                try { more = walk.MoveNext(); } catch (JobStop stop) when (!stop.UnexpectedWarp) { break; }
                 if (!more) break;
                 yield return walk.Current;
             }
         }
+        if (who.currentLocation != Game1.currentLocation)
+            throw JobContext.Fail(I18n.Get("fail.cannot-reach-npc", new { npc = who.displayName }));
         Point t = who.TilePoint, m = Game1.player.TilePoint;
         if (Math.Abs(m.X - t.X) + Math.Abs(m.Y - t.Y) == 1)
             yield break;
@@ -97,11 +113,11 @@ internal sealed class Macros
             if (!Navigation.IsWalkable(Game1.currentLocation, across))
                 continue;
             bool reached = true;
-            IEnumerator walk = Navigation.WalkWithinMap(ctx, across, adjacent: false).GetEnumerator();
+            IEnumerator walk = Navigation.WalkWithinMap(ctx, who.currentLocation, across, adjacent: false).GetEnumerator();
             while (true)
             {
                 bool more;
-                try { more = walk.MoveNext(); } catch (JobStop) { reached = false; break; }
+                try { more = walk.MoveNext(); } catch (JobStop stop) when (!stop.UnexpectedWarp) { reached = false; break; }
                 if (!more) break;
                 yield return walk.Current;
             }
@@ -134,10 +150,10 @@ internal sealed class Macros
         Tool tool = Game1.player.Items.OfType<Tool>().FirstOrDefault(t =>
                 t.DisplayName.Equals(toolName, StringComparison.OrdinalIgnoreCase) || t.Name.Equals(toolName, StringComparison.OrdinalIgnoreCase) || t.GetType().Name.Equals(toolName, StringComparison.OrdinalIgnoreCase))
             ?? throw JobContext.Fail(I18n.Get("fail.no-tool-called", new { name = toolName }));
-        foreach (object? s in Navigation.WalkWithinMap(ctx, tile, adjacent: true))
+        GameLocation loc = Game1.currentLocation;
+        foreach (object? s in Navigation.WalkWithinMap(ctx, loc, tile, adjacent: true))
             yield return s;
         // Say what the swing did, so the agent need not walk somewhere to find out whether a tree is down yet.
-        GameLocation loc = Game1.currentLocation;
         float energy = Game1.player.Stamina;
         ctx.Report["before"] = Blockers.At(loc, tile)?.Report ?? "nothing";
         foreach (object? s in Actions.UseTool(ctx, this.Cfg, tool, tile))
@@ -151,7 +167,7 @@ internal sealed class Macros
     /// <summary>Walk to a tile in this map, cutting down wild trees and stumps and clearing weeds, stones and twigs on the way.</summary>
     public IEnumerable ClearWay(JobContext ctx, Point tile, bool adjacent)
     {
-        foreach (object? s in Navigation.WalkWithinMap(ctx, tile, adjacent, clearTrees: true))
+        foreach (object? s in Navigation.WalkWithinMap(ctx, Game1.currentLocation, tile, adjacent, clearTrees: true))
             yield return s;
         ctx.Report["at"] = new { x = Game1.player.TilePoint.X, y = Game1.player.TilePoint.Y };
         ctx.Report["energy"] = (int)Game1.player.Stamina;
@@ -159,7 +175,7 @@ internal sealed class Macros
 
     public IEnumerable InteractAt(JobContext ctx, Point tile)
     {
-        foreach (object? s in Navigation.WalkWithinMap(ctx, tile, adjacent: true))
+        foreach (object? s in Navigation.WalkWithinMap(ctx, Game1.currentLocation, tile, adjacent: true))
             yield return s;
         Actions.SelectSafeHand();
         ctx.ExpectingMenu = true;
@@ -189,6 +205,7 @@ internal sealed class Macros
         if (loc.IsOutdoors && Game1.IsRainingHere(loc))
         {
             ctx.Report["note"] = "It is raining here, so outdoor crops are already watered.";
+            ctx.ReportSummary = I18n.Get("job.watered-by-rain");
             yield break;
         }
         foreach (object? s in Navigation.WalkTo(ctx, loc.NameOrUniqueName, null))
@@ -196,20 +213,32 @@ internal sealed class Macros
 
         int watered = 0;
         var gaveUp = new HashSet<Vector2>();
+        var unclaimed = new HashSet<Vector2>();
         while (true)
         {
-            Vector2? next = Nearest(ThirstyTiles(loc).Where(t => !gaveUp.Contains(t)));
+            Vector2? next = Nearest(ThirstyTiles(loc).Where(t => !gaveUp.Contains(t) && !unclaimed.Contains(t)));
             if (next is not { } tile)
                 break;
+            bool claimed = false;
+            foreach (object? s in ctx.ClaimTile(loc, tile, "farmhand.targets-crops", ok => claimed = ok))
+                yield return s;
+            if (!claimed)
+            {
+                unclaimed.Add(tile);
+                continue;
+            }
             if (can.WaterLeft <= 0)
             {
                 foreach (object? s in this.Refill(ctx, can))
                     yield return s;
             }
             Point target = new((int)tile.X, (int)tile.Y);
-            IEnumerable walk = Navigation.WalkWithinMap(ctx, target, adjacent: true);
+            IEnumerable walk = Navigation.WalkWithinMap(ctx, loc, target, adjacent: true);
             foreach (object? s in walk)
                 yield return s;
+            if (!loc.terrainFeatures.TryGetValue(tile, out var current) || current is not HoeDirt { crop: not null } thirsty
+                || thirsty.crop.dead.Value || !thirsty.needsWatering() || thirsty.isWatered())
+                continue;
             foreach (object? s in Actions.UseTool(ctx, this.Cfg, can, target))
                 yield return s;
             if (loc.terrainFeatures.TryGetValue(tile, out TerrainFeature f) && f is HoeDirt dirt && dirt.isWatered())
@@ -219,6 +248,7 @@ internal sealed class Macros
             ctx.Progress($"watering crops ({watered} done)");
         }
         ctx.Report["watered"] = watered;
+        ctx.ReportSummary = I18n.Get("job.watered", new { count = watered });
         ctx.Report["waterLeftInCan"] = can.WaterLeft;
         if (gaveUp.Count > 0)
             ctx.Problems.Add($"{gaveUp.Count} tiles could not be watered.");
@@ -245,12 +275,12 @@ internal sealed class Macros
         foreach (Point spot in water.OrderBy(p => Math.Abs(p.X - me.X) + Math.Abs(p.Y - me.Y)).Take(8))
         {
             bool reached = true;
-            IEnumerator walk = Navigation.WalkWithinMap(ctx, spot, adjacent: true).GetEnumerator();
+            IEnumerator walk = Navigation.WalkWithinMap(ctx, loc, spot, adjacent: true).GetEnumerator();
             while (true)
             {
                 bool more;
                 try { more = walk.MoveNext(); }
-                catch (JobStop) { reached = false; break; }
+                catch (JobStop stop) when (!stop.UnexpectedWarp) { reached = false; break; }
                 if (!more) break;
                 yield return walk.Current;
             }
@@ -278,27 +308,74 @@ internal sealed class Macros
 
         int harvested = 0;
         var gaveUp = new HashSet<Vector2>();
+        var unclaimed = new HashSet<Vector2>();
         var gained = new Dictionary<string, int>();
+        ctx.Report["harvested"] = harvested;
+        ctx.Report["itemsGained"] = gained;
         while (true)
         {
             var ready = loc.terrainFeatures.Pairs
-                .Where(p => p.Value is HoeDirt { crop: not null } d && d.readyForHarvest() && !gaveUp.Contains(p.Key)
+                .Where(p => p.Value is HoeDirt { crop: not null } d && d.readyForHarvest() && !gaveUp.Contains(p.Key) && !unclaimed.Contains(p.Key)
                     && (cropFilter == null || CropMatches(d.crop, cropFilter)))
                 .Select(p => p.Key);
             if (Nearest(ready) is not { } tile)
                 break;
+            bool claimed = false;
+            foreach (object? s in ctx.ClaimTile(loc, tile, "farmhand.targets-crops", ok => claimed = ok))
+                yield return s;
+            if (!claimed)
+            {
+                unclaimed.Add(tile);
+                continue;
+            }
             if (Game1.player.isInventoryFull())
-                throw JobContext.Partial($"The backpack is full after harvesting {harvested} crops.");
+            {
+                foreach (object? step in this.MakeRoom(ctx))
+                    yield return step;
+                if (!loc.terrainFeatures.TryGetValue(tile, out var current) || current is not HoeDirt { crop: not null } readyDirt || !readyDirt.readyForHarvest())
+                    continue;
+                if (Game1.player.isInventoryFull())
+                {
+                    ctx.StopForFullBackpack();
+                    throw JobContext.Partial(I18n.Get("fail.harvest-full", new { count = harvested }));
+                }
+            }
 
-            var dirt = (HoeDirt)loc.terrainFeatures[tile];
             Point target = new((int)tile.X, (int)tile.Y);
-            foreach (object? s in Navigation.WalkWithinMap(ctx, target, adjacent: true))
+            foreach (object? s in Navigation.WalkWithinMap(ctx, loc, target, adjacent: true))
                 yield return s;
 
+            if (!loc.terrainFeatures.TryGetValue(tile, out var feature) || feature is not HoeDirt { crop: not null } dirt
+                || !dirt.readyForHarvest())
+                continue;
             var before = InventoryCounts();
             if (dirt.crop.GetHarvestMethod() == HarvestMethod.Scythe)
             {
                 MeleeWeapon scythe = Actions.FindScythe() ?? throw JobContext.Fail(I18n.Get("fail.no-scythe"));
+                if (Context.IsMultiplayer)
+                {
+                    // The whole swing can hit crops and forage near the farmer, not just the aimed tile.
+                    Vector2 stand = Game1.player.Tile;
+                    bool InReach(Vector2 at) => Math.Abs(at.X - stand.X) <= 4 && Math.Abs(at.Y - stand.Y) <= 4;
+                    var nearby = loc.terrainFeatures.Pairs.Where(p => p.Key != tile && InReach(p.Key)
+                            && p.Value is HoeDirt { crop: not null } d && d.readyForHarvest())
+                        .Select(p => (p.Key, Kind: "farmhand.targets-crops"))
+                        .Concat(loc.objects.Pairs.Where(p => InReach(p.Key) && p.Value.IsSpawnedObject)
+                            .Select(p => (p.Key, Kind: "farmhand.targets-forage")))
+                        .Distinct().ToList();
+                    bool canSwing = true;
+                    foreach (var (at, kind) in nearby)
+                    {
+                        foreach (object? s in ctx.ClaimTile(loc, at, kind, ok => claimed = ok))
+                            yield return s;
+                        canSwing &= claimed;
+                    }
+                    if (!canSwing)
+                    {
+                        unclaimed.Add(tile);
+                        continue;
+                    }
+                }
                 foreach (object? s in Actions.UseTool(ctx, this.Cfg, scythe, target))
                     yield return s;
             }
@@ -311,7 +388,7 @@ internal sealed class Macros
             }
             if (!(loc.terrainFeatures.TryGetValue(tile, out var f) && f is HoeDirt { crop: not null } after && after.readyForHarvest()))
             {
-                harvested++;
+                ctx.Report["harvested"] = ++harvested;
                 foreach (var (name, n) in Diff(before, InventoryCounts()))
                     gained[name] = gained.GetValueOrDefault(name) + n;
             }
@@ -321,8 +398,7 @@ internal sealed class Macros
             }
             ctx.Progress($"harvesting ({harvested} done)");
         }
-        ctx.Report["harvested"] = harvested;
-        ctx.Report["itemsGained"] = gained;
+        ctx.ReportSummary = I18n.Get("job.harvested", new { count = harvested });
         if (gaveUp.Count > 0)
             ctx.Problems.Add($"{gaveUp.Count} ready crops could not be harvested.");
     }
@@ -351,7 +427,14 @@ internal sealed class Macros
             throw JobContext.Fail(I18n.Get("fail.wrong-season", new { item = seed.DisplayName, season = Utility.getSeasonNameFromNumber((int)Game1.season), seasons = I18n.List(data.Seasons.Select(s => Utility.getSeasonNameFromNumber((int)s))) }));
 
         int have = Game1.player.Items.Where(i => i?.QualifiedItemId == qid).Sum(i => i.Stack);
-        int want = Math.Min(count ?? have, have);
+        int want = Math.Clamp(count ?? have, 0, have);
+        if (want == 0)
+        {
+            ctx.Report["planted"] = 0;
+            ctx.Report["tiles"] = Array.Empty<Point>();
+            ctx.ReportSummary = I18n.Get("job.planted", new { count = 0 });
+            yield break;
+        }
         foreach (object? s in Navigation.WalkTo(ctx, loc.NameOrUniqueName, null))
             yield return s;
 
@@ -362,10 +445,23 @@ internal sealed class Macros
 
         int planted = 0;
         var plantedTiles = new List<Point>();
-        foreach (Point tile in OrderNearest(tiles))
+        ctx.Report["planted"] = 0;
+        ctx.Report["tiles"] = plantedTiles.Select(t => new { x = t.X, y = t.Y });
+        foreach (Point tile in tiles)
         {
-            foreach (object? s in Navigation.WalkWithinMap(ctx, tile, adjacent: true))
-                yield return s;
+            IEnumerator route = Navigation.WalkWithinMap(ctx, loc, tile, adjacent: true).GetEnumerator();
+            using var walk = route as IDisposable;
+            bool reached = true;
+            while (true)
+            {
+                bool more;
+                try { more = route.MoveNext(); }
+                catch (JobStop stop) when (stop.NoPath) { reached = false; break; }
+                if (!more) break;
+                yield return route.Current;
+            }
+            if (!reached)
+                continue;
 
             // Clear weeds, stones and twigs, cut grass, then till.
             foreach (object? s in this.ClearTile(ctx, loc, tile))
@@ -386,19 +482,20 @@ internal sealed class Macros
                 {
                     planted++;
                     plantedTiles.Add(tile);
+                    ctx.Report["planted"] = planted;
                     ctx.Progress($"planting ({planted}/{want})");
+                    if (planted == want)
+                        break;
                 }
                 yield return new WaitTicks(6);
             }
         }
-        ctx.Report["planted"] = planted;
-        ctx.Report["tiles"] = plantedTiles.Select(t => new { x = t.X, y = t.Y });
-
         if (water && planted > 0 && !(loc.IsOutdoors && Game1.IsRainingHere(loc)))
         {
             foreach (object? s in this.WaterCrops(ctx, loc.NameOrUniqueName))
                 yield return s;
         }
+        ctx.ReportSummary = I18n.Get("job.planted", new { count = planted });
         if (planted < want)
             ctx.Problems.Add($"Planted {planted} of {want}.");
     }
@@ -431,11 +528,12 @@ internal sealed class Macros
         var chosen = new List<Point>();
         foreach (var pair in loc.terrainFeatures.Pairs)
         {
-            if (chosen.Count >= count) break;
             if (pair.Value is HoeDirt { crop: null } && !loc.objects.ContainsKey(pair.Key))
                 chosen.Add(new Point((int)pair.Key.X, (int)pair.Key.Y));
         }
-        if (chosen.Count >= count || !canTill)
+        Point farmer = Game1.player.TilePoint;
+        chosen = chosen.OrderBy(p => Math.Abs(p.X - farmer.X) + Math.Abs(p.Y - farmer.Y)).ToList();
+        if (!canTill)
             return chosen;
 
         Point anchor = loc is Farm farm ? farm.GetMainFarmHouseEntry() + new Point(0, 4) : Game1.player.TilePoint;
@@ -458,11 +556,7 @@ internal sealed class Macros
                 }
             }
         }
-        foreach (Point p in candidates.OrderBy(p => Math.Abs(p.X - anchor.X) + Math.Abs(p.Y - anchor.Y)))
-        {
-            if (chosen.Count >= count) break;
-            if (!chosen.Contains(p)) chosen.Add(p);
-        }
+        chosen.AddRange(candidates.OrderBy(p => Math.Abs(p.X - anchor.X) + Math.Abs(p.Y - anchor.Y)));
         return chosen;
     }
 
@@ -473,7 +567,7 @@ internal sealed class Macros
             return false;
         if (loc.getBuildingAt(vec) != null)
             return false;
-        if (loc.terrainFeatures.TryGetValue(vec, out var tf) && tf is not Grass and not HoeDirt)
+        if (loc.terrainFeatures.TryGetValue(vec, out var tf) && tf is not Grass)
             return false;
         if (loc.objects.TryGetValue(vec, out SObject obj) && !(obj.IsWeeds() || obj.IsBreakableStone() || obj.IsTwig()))
             return false;
@@ -492,27 +586,57 @@ internal sealed class Macros
         foreach (object? s in Navigation.WalkTo(ctx, loc.NameOrUniqueName, null))
             yield return s;
         var got = new List<string>();
+        ctx.Report["pickedUp"] = got.GroupBy(n => n).Select(g => $"{g.Key} x{g.Count()}");
         var gaveUp = new HashSet<Vector2>();
+        var unclaimed = new HashSet<Vector2>();
+        string? bridgeBlock = null;
         while (true)
         {
-            var forage = loc.objects.Pairs.Where(p => p.Value.IsSpawnedObject && !gaveUp.Contains(p.Key) && (kinds == null || kinds.Contains(p.Value.QualifiedItemId))).Select(p => p.Key);
+            Navigation.RequireMap(loc);
+            var forage = loc.objects.Pairs.Where(p => p.Value.IsSpawnedObject && !gaveUp.Contains(p.Key) && !unclaimed.Contains(p.Key) && (kinds == null || kinds.Contains(p.Value.QualifiedItemId))).Select(p => p.Key);
             if (Nearest(forage) is not { } tile)
                 break;
+            bool claimed = false;
+            foreach (object? s in ctx.ClaimTile(loc, tile, "farmhand.targets-forage", ok => claimed = ok))
+                yield return s;
+            if (!claimed)
+            {
+                unclaimed.Add(tile);
+                continue;
+            }
+            Point target = new((int)tile.X, (int)tile.Y);
+            if (Navigation.BeachBridgeBlock(loc, target) is { } bridge)
+            {
+                bridgeBlock = bridge;
+                gaveUp.Add(tile);
+                continue;
+            }
             SObject obj = loc.objects[tile];
             if (!Game1.player.couldInventoryAcceptThisItem(obj))
-                throw JobContext.Partial($"The backpack is full after picking up {got.Count} items.");
-            Point target = new((int)tile.X, (int)tile.Y);
+            {
+                foreach (object? step in this.MakeRoom(ctx))
+                    yield return step;
+                if (!loc.objects.TryGetValue(tile, out var remaining) || remaining != obj)
+                    continue;
+                if (!Game1.player.couldInventoryAcceptThisItem(obj))
+                {
+                    ctx.StopForFullBackpack();
+                    throw JobContext.Partial(I18n.Get("fail.forage-full", new { count = got.Count }));
+                }
+            }
             bool reached = true;
-            IEnumerator walk = Navigation.WalkWithinMap(ctx, target, adjacent: true).GetEnumerator();
+            IEnumerator walk = Navigation.WalkWithinMap(ctx, loc, target, adjacent: true).GetEnumerator();
             while (true)
             {
                 bool more;
                 try { more = walk.MoveNext(); }
-                catch (JobStop) { reached = false; break; }
+                catch (JobStop stop) when (!stop.UnexpectedWarp) { reached = false; break; }
                 if (!more) break;
                 yield return walk.Current;
             }
             if (!reached) { gaveUp.Add(tile); continue; }
+            if (!loc.objects.TryGetValue(tile, out var stillThere) || stillThere != obj)
+                continue;
             string name = obj.DisplayName;
             Actions.SelectSafeHand();
             Actions.Interact(target);
@@ -521,7 +645,13 @@ internal sealed class Macros
             if (loc.objects.ContainsKey(tile)) gaveUp.Add(tile);
             else { got.Add(name); ctx.Progress($"foraging ({got.Count} picked up)"); }
         }
-        ctx.Report["pickedUp"] = got.GroupBy(n => n).Select(g => $"{g.Key} x{g.Count()}");
+        if (bridgeBlock != null)
+        {
+            ctx.Problems.Add(bridgeBlock);
+            var blockers = ctx.Report.GetValueOrDefault("blockedBy") as IEnumerable<string> ?? Array.Empty<string>();
+            ctx.Report["blockedBy"] = blockers.Append(bridgeBlock).ToArray();
+        }
+        ctx.ReportSummary = I18n.Get("job.collected", new { count = got.Count });
         if (gaveUp.Count > 0)
             ctx.Problems.Add($"{gaveUp.Count} forage items could not be reached.");
     }
@@ -539,12 +669,27 @@ internal sealed class Macros
         ["Saloon"] = "Saloon",
         ["Carpenter"] = "ScienceHouse",
         ["Hospital"] = "Hospital",
+        ["Traveler"] = "Forest", // the Traveling Cart: Fridays and Sundays until 8pm, no counter tile (see TravelingCart)
     };
+
+    /// <summary>The Traveling Cart's counter and where to stand, while it is in the forest and open; else null.</summary>
+    private static (Point counter, Point stand)? TravelingCart()
+    {
+        // travelingMerchantDay is only set once someone enters the forest that day: ask the game's own rule instead.
+        if (Game1.getLocationFromName("Forest") is not StardewValley.Locations.Forest forest || !forest.ShouldTravelingMerchantVisitToday() || Game1.timeOfDay >= 2000)
+            return null;
+        Point cart = forest.GetTravelingMerchantCartTile();
+        return (new Point(cart.X + 4, cart.Y + 1), new Point(cart.X + 4, cart.Y + 2));
+    }
 
     /// <summary>Find which shop sells an item and at what price. Joja is only used if asked for or nothing else sells it.</summary>
     public static (string shop, ISalable salable, int price, int stock)? FindInShops(string qid, string? onlyShop)
     {
-        IEnumerable<string> shops = onlyShop != null ? new[] { onlyShop } : ShopLocations.Keys.OrderBy(s => s == "Joja" ? 1 : 0);
+        if (onlyShop != null && !ShopLocations.ContainsKey(onlyShop))
+            throw JobContext.Fail(I18n.Get("fail.unknown-shop", new { shop = onlyShop, shops = string.Join(", ", ShopLocations.Keys) }));
+        // The Traveling Cart only when it is open today; Joja last.
+        IEnumerable<string> shops = onlyShop != null ? new[] { onlyShop }
+            : ShopLocations.Keys.Where(s => s != "Traveler" || TravelingCart() != null).OrderBy(s => s == "Joja" ? 1 : 0);
         foreach (string shop in shops)
         {
             Dictionary<ISalable, ItemStockInformation> stock;
@@ -559,6 +704,125 @@ internal sealed class Macros
         return null;
     }
 
+    internal static bool BackpackShopOpen() =>
+        Game1.timeOfDay is >= 900 and < 1700 && BackpackShopOpensToday();
+
+    internal static bool BackpackShopOpensToday() =>
+        Game1.getLocationFromName("Town") is { } town && !GameLocation.AreStoresClosedForFestival()
+        && !(town.IsGreenRainingHere() && Game1.year == 1)
+        && (Game1.shortDayNameFromDayOfSeason(Game1.dayOfMonth) != "Wed"
+            || Utility.HasAnyPlayerSeenEvent("191393") || Game1.player.HasTownKey);
+
+    private static int CheckBackpackPurchase()
+    {
+        int price = DayRecordRules.BackpackPrice(Game1.player.MaxItems)
+            ?? throw JobContext.Fail(I18n.Get("fail.backpack-largest"));
+        if (Game1.player.Money < price)
+            throw JobContext.Fail(I18n.Get("fail.backpack-afford", new { price }));
+        if (!BackpackShopOpen())
+            throw JobContext.Fail(I18n.Get("fail.backpack-shop-closed"));
+        return price;
+    }
+
+    public IEnumerable BuyBackpack(JobContext ctx)
+    {
+        int price = CheckBackpackPurchase();
+        int slots = Game1.player.MaxItems + 12;
+        HolidayChecks.Spend(this.Cfg, HolidaySpendSite.Backpack, price);
+        bool standing = Confirm.CanSpendWithoutAsking(this.Cfg, price, ctx.AlwaysAsk);
+        if (!standing)
+        {
+            if (this.UnattendedSelfPlay && !ctx.AlwaysAsk && this.Cfg.InvitedFarmhandPermissions == null)
+                throw JobContext.Fail(I18n.Get("fail.backpack-spend-permission"));
+            bool yes = false;
+            foreach (object? step in Confirm.Ask(ctx, this.Cfg, this.helper, Permission.Spend,
+                I18n.Get("ask.buy-backpack", new { slots, price }), answer => yes = answer))
+                yield return step;
+            if (!yes)
+                throw JobContext.Fail(I18n.Get("fail.said-no-buy"));
+        }
+
+        foreach (object? step in Navigation.WalkTo(ctx, "SeedShop", null))
+            yield return step;
+        GameLocation shop = Game1.currentLocation;
+        Point? display = null;
+        foreach (Point tile in FindTileActions(shop, "BuyBackpack"))
+        {
+            bool reached = true;
+            foreach (object? step in Attempt(Navigation.WalkWithinMap(ctx, shop, tile, adjacent: true), _ => reached = false))
+                yield return step;
+            if (reached)
+            {
+                display = tile;
+                break;
+            }
+        }
+        if (display is not { } target)
+            throw JobContext.Fail(I18n.Get("fail.backpack-display"));
+
+        if (CheckBackpackPurchase() != price)
+            throw JobContext.Fail(I18n.Get("fail.backpack-changed"));
+
+        ctx.ExpectingMenu = true;
+        Actions.SelectSafeHand();
+        Actions.Interact(target);
+        yield return new WaitTicks(4);
+        if (Game1.activeClickableMenu is not DialogueBox { isQuestion: true } box
+            || shop.lastQuestionKey != "Backpack"
+            || box.responses.FirstOrDefault(r => r.responseKey == "Purchase") is not { } purchase)
+        {
+            Actions.CloseDialogue();
+            throw JobContext.Fail(I18n.Get("fail.backpack-display"));
+        }
+
+        Confirm.RequireFarmhandPermission(this.Cfg, Permission.Spend);
+        HolidayChecks.Spend(this.Cfg, HolidaySpendSite.Backpack, price);
+        box.closeDialogue();
+        int moneyBefore = Game1.player.Money;
+        shop.answerDialogue(purchase);
+        HolidayChecks.Active(this.Cfg)?.Paid(I18n.Get("backpack.name", new { slots }), moneyBefore - Game1.player.Money);
+        if (Game1.player.MaxItems == slots)
+        {
+            string name = I18n.Get("backpack.name", new { slots });
+            ctx.Report["purchase"] = new BoughtItem(name, 1, moneyBefore - Game1.player.Money, BackpackSlots: slots);
+            if (this.UnattendedSelfPlay && standing)
+                ctx.Report["unattendedPurchase"] = true;
+            ctx.Report["backpackSlots"] = slots;
+        }
+        foreach (object? step in Actions.Settle(ctx))
+            yield return step;
+        Actions.CloseDialogue();
+        foreach (object? step in Actions.Settle(ctx))
+            yield return step;
+        ctx.ExpectingMenu = false;
+        if (Game1.player.MaxItems != slots)
+            throw JobContext.Fail(I18n.Get("fail.backpack-changed"));
+        ctx.ReportSummary = I18n.Get("job.backpack-slots", new { count = slots });
+    }
+
+    private static IEnumerable<Point> FindTileActions(GameLocation location, string action)
+    {
+        if (location.Map.GetLayer("Buildings") is not { } layer)
+            yield break;
+        for (int y = 0; y < layer.LayerHeight; y++)
+            for (int x = 0; x < layer.LayerWidth; x++)
+                if (location.GetTilePropertySplitBySpaces("Action", "Buildings", x, y).FirstOrDefault() == action)
+                    yield return new Point(x, y);
+    }
+
+    private IEnumerable ConfirmSpend(JobContext ctx, int total, string question, string denied, Action? onPlayerApproval = null)
+    {
+        HolidayChecks.Spend(this.Cfg, HolidaySpendSite.Confirm, total);
+        if (Confirm.CanSpendWithoutAsking(this.Cfg, total, ctx.AlwaysAsk))
+            yield break;
+        bool yes = false;
+        foreach (object? tick in Confirm.AskPlayer(ctx, this.Cfg, this.helper, Permission.Spend, question, answer => yes = answer))
+            yield return tick;
+        if (!yes)
+            throw JobContext.Fail(denied);
+        onPlayerApproval?.Invoke();
+    }
+
     public IEnumerable Buy(JobContext ctx, string itemQuery, int count, string? shopId)
     {
         string qid = StateTools.FindItemId(itemQuery) ?? throw JobContext.Fail(I18n.Get("fail.no-item", new { name = itemQuery }));
@@ -566,30 +830,44 @@ internal sealed class Macros
         var found = FindInShops(qid, shopId) ?? throw JobContext.Fail(shopId != null ? I18n.Get("fail.not-sold-at", new { item = name, shop = StardewPilot.Apprentice.ApprenticeService.GameNames().Shop(shopId) }) : I18n.Get("fail.not-sold", new { item = name }));
         if (found.stock != int.MaxValue && found.stock < count)
             count = found.stock;
-        int total = found.price * count;
+        long requested = (long)found.price * count;
+        HolidayChecks.Spend(this.Cfg, HolidaySpendSite.Buy, requested);
+        if (requested > int.MaxValue)
+            throw JobContext.Fail("The order costs more gold than the farmer can carry.");
+        int total = (int)requested;
+        bool couldSpendWithoutAsking = Confirm.CanSpendWithoutAsking(this.Cfg, total, ctx.AlwaysAsk);
         if (Game1.player.Money < total)
             throw JobContext.Fail(I18n.Get("fail.too-dear", new { count, item = name, total, money = Game1.player.Money }));
-        if (total > this.Cfg.Autopilot.ConfirmSpendAbove || ctx.AlwaysAsk)
-        {
-            bool yes = false;
-            foreach (object? s in Confirm.Ask(ctx, this.Cfg, this.helper, Permission.Spend, I18n.Get("ask.buy", new { count, item = name, total }), a => yes = a))
-                yield return s;
-            if (!yes)
-                throw JobContext.Fail(I18n.Get("fail.said-no-buy"));
-        }
+        foreach (object? tick in this.ConfirmSpend(ctx, total, I18n.Get("ask.buy", new { count, item = name, total }),
+                     I18n.Get("fail.said-no-buy")))
+            yield return tick;
 
         string shopMap = ShopLocations[found.shop];
+        if (found.shop == "Traveler" && TravelingCart() == null)
+            throw JobContext.Fail(I18n.Get("fail.cart-closed"));
         foreach (object? s in Navigation.WalkTo(ctx, shopMap, null))
             yield return s;
-        (Point counter, Point stand) = FindCounter(Game1.currentLocation, found.shop)
+        (Point counter, Point stand) = (found.shop == "Traveler" ? TravelingCart() : FindCounter(Game1.currentLocation, found.shop))
             ?? throw JobContext.Fail(I18n.Get("fail.no-counter", new { shop = StardewPilot.Apprentice.ApprenticeService.GameNames().Shop(found.shop), place = Game1.currentLocation.DisplayName }));
-        foreach (object? s in Navigation.WalkWithinMap(ctx, stand, adjacent: false))
+        foreach (object? s in Navigation.WalkWithinMap(ctx, Game1.currentLocation, stand, adjacent: false))
             yield return s;
 
         ctx.ExpectingMenu = true;
         Actions.SelectSafeHand();
         Actions.Interact(counter);
         yield return new WaitTicks(4);
+        // Marnie, Robin and Clint ask what you want before their shop opens: answer "Supplies" or "Shop".
+        if (Game1.activeClickableMenu is DialogueBox { isQuestion: true } question
+            && Array.FindIndex(question.responses, r => r.responseKey is "Supplies" or "Shop") is int pick and >= 0)
+        {
+            // Answer the way the box does when the player picks a line: close it, then let the location act on the answer
+            // (for Marnie: "Marnie_Supplies", which opens her shop).
+            Response answer = question.responses[pick];
+            question.closeDialogue();
+            Game1.currentLocation.answerDialogue(answer);
+            for (int i = 0; i < 60 && Game1.activeClickableMenu is not ShopMenu; i++)
+                yield return new WaitTicks(1);
+        }
         if (Game1.activeClickableMenu is DialogueBox)
         {
             string? why = Actions.CloseDialogue();
@@ -606,7 +884,8 @@ internal sealed class Macros
         }
 
         var tryPurchase = this.helper.Reflection.GetMethod(shopMenu, "tryToPurchaseItem");
-        int bought = 0;
+        int bought = 0, pricePaid = 0;
+        bool unattendedPurchase = this.UnattendedSelfPlay && couldSpendWithoutAsking;
         while (bought < count)
         {
             Item probe = ItemRegistry.Create(qid);
@@ -615,78 +894,98 @@ internal sealed class Macros
                 ctx.Problems.Add($"The backpack is full; bought {bought} of {count}.");
                 break;
             }
-            int batch = Math.Min(count - bought, Math.Max(1, probe.maximumStackSize()));
+            var stock = shopMenu.itemPriceAndStock[salable];
+            int batch = Math.Min(Math.Min(count - bought, stock.Stock), Math.Max(1, probe.maximumStackSize()));
+            if (batch <= 0 || stock.TradeItem != null || stock.Price > found.price)
+            {
+                ctx.Problems.Add(I18n.Get("fail.shop-stock-changed", new { item = name }));
+                break;
+            }
+
             int moneyBefore = Game1.player.Money;
+            int received = 0;
+            Confirm.RequireFarmhandPermission(this.Cfg, Permission.Spend);
+            HolidayChecks.Spend(this.Cfg, HolidaySpendSite.Buy, (long)stock.Price * batch);
             tryPurchase.Invoke<bool>(salable, null, batch, 0, 0);
             if (shopMenu.heldItem is Item held)
             {
                 shopMenu.heldItem = null;
+                received = held.Stack;
                 Item? leftover = Game1.player.addItemToInventory(held);
                 if (leftover != null)
                     Game1.createItemDebris(leftover, Game1.player.getStandingPosition(), Game1.player.FacingDirection);
             }
-            if (Game1.player.Money >= moneyBefore)
+            int paid = moneyBefore - Game1.player.Money;
+            HolidayChecks.Active(this.Cfg)?.Paid(name, paid);
+            if (received == 0 && paid <= 0)
             {
                 ctx.Problems.Add($"The shop refused the purchase after {bought} {name}.");
                 break;
             }
             bought += batch;
+            pricePaid += paid;
+            ctx.Report["purchase"] = new BoughtItem(name, bought, pricePaid, ItemId: qid);
+            if (unattendedPurchase)
+                ctx.Report["unattendedPurchase"] = true;
             ctx.Progress($"buying {name} ({bought}/{count})");
             yield return new WaitTicks(5);
         }
         shopMenu.exitThisMenu();
         ctx.ExpectingMenu = false;
         ctx.Report["bought"] = $"{name} x{bought}";
-        ctx.Report["pricePaidEach"] = found.price;
+        ctx.ReportSummary = I18n.Get("job.bought", new { item = name, count = bought, value = pricePaid.ToString("N0") });
+        ctx.Report["pricePaidEach"] = bought > 0 ? pricePaid / bought : found.price;
         ctx.Report["moneyLeft"] = Game1.player.Money;
     }
-
-    /// <summary>Which shop a counter tile's action opens. Older shops use their own action names.</summary>
-    private static string? CounterShopId(string[] action) => action[0] switch
-    {
-        "OpenShop" when action.Length > 1 => action[1],
-        "Buy" when action.Length > 1 && action[1] == "General" => "SeedShop",
-        "Buy" when action.Length > 1 && action[1] == "Fish" => "FishShop",
-        "JojaShop" => "Joja",
-        "HospitalShop" => "Hospital",
-        _ => null,
-    };
 
     /// <summary>The counter tile that opens this shop, and where the customer stands.</summary>
     private static (Point counter, Point stand)? FindCounter(GameLocation loc, string shopId)
     {
-        int w = loc.Map.Layers[0].LayerWidth, h = loc.Map.Layers[0].LayerHeight;
-        for (int x = 0; x < w; x++)
-        {
-            for (int y = 0; y < h; y++)
-            {
-                string[] action = loc.GetTilePropertySplitBySpaces("Action", "Buildings", x, y);
-                if (action.Length == 0 || !shopId.Equals(CounterShopId(action), StringComparison.OrdinalIgnoreCase))
-                    continue;
-                string side = action[0] == "OpenShop" && action.Length > 2 ? action[2] : "down";
-                Point stand = side switch
-                {
-                    "up" => new Point(x, y - 1),
-                    "left" => new Point(x - 1, y),
-                    "right" => new Point(x + 1, y),
-                    _ => new Point(x, y + 1),
-                };
-                return (new Point(x, y), stand);
-            }
-        }
-        return null;
+        var layer = loc.Map.Layers[0];
+        return ShopCounter.Find(shopId, layer.LayerWidth, layer.LayerHeight,
+            (x, y) => loc.GetTilePropertySplitBySpaces("Action", "Buildings", x, y)) is { } counter
+            ? (new Point(counter.X, counter.Y), new Point(counter.StandX, counter.StandY)) : null;
     }
 
     // ---------------------------------------------------------------- shipping
 
+    private Dictionary<Item, int> CampaignReserves(bool includeBundleItems)
+    {
+        if (includeBundleItems || this.campaignMemory == null)
+            return new();
+        var campaigns = this.campaignMemory.ReadCampaigns().Active.Where(e => e.Target.Kind == "bundles").ToArray();
+        if (campaigns.Length == 0 || Game1.MasterPlayer.mailReceived.Contains("JojaMember"))
+            return new();
+        var needs = BundleHelper.Status().Where(b => campaigns.Any(e => Campaigns.Covers(e.Target, b.Room)))
+            .SelectMany(b => b.Needs);
+        return BundleHelper.Reserve(needs, Game1.player.Items.Where(item => item != null));
+    }
+
     public IEnumerable Ship(JobContext ctx, List<(string item, int? count)> wanted, bool includeBundleItems)
     {
-        var toShip = new List<(Item item, int count)>();
+        var reserves = this.CampaignReserves(includeBundleItems);
+        var toShip = new Dictionary<Item, int>(ReferenceEqualityComparer.Instance);
+        var considered = new HashSet<Item>(ReferenceEqualityComparer.Instance);
         var skipped = new List<string>();
+        int Keep(Item stack) => includeBundleItems || BundleHelper.BundleNeeding(stack, includeUndiscovered: true) == null
+            ? 0 : Math.Max(1, reserves.GetValueOrDefault(stack));
+        IEnumerable<string> Kept()
+        {
+            if (includeBundleItems)
+                yield break;
+            foreach (Item stack in considered.Where(Game1.player.Items.Contains))
+            {
+                if (BundleHelper.BundleNeeding(stack, includeUndiscovered: true) is not { } bundle)
+                    continue;
+                int reserved = reserves.GetValueOrDefault(stack);
+                yield return I18n.Get(reserved > 0 ? "ship.kept-for-campaigns" : "ship.kept-for-bundle",
+                    new { item = stack.DisplayName, count = Math.Min(stack.Stack, Math.Max(1, reserved)), bundle });
+            }
+        }
         foreach (var (query, count) in wanted)
         {
             string qid = StateTools.FindItemId(query) ?? throw JobContext.Fail(I18n.Get("fail.no-item", new { name = query }));
-            var stacks = Game1.player.Items.Where(i => i?.QualifiedItemId == qid && i.canBeShipped()).ToList();
+            var stacks = Game1.player.Items.Where(i => StateTools.SameItem(i, qid, query) && i.canBeShipped()).ToList();
             if (stacks.Count == 0)
             {
                 skipped.Add(I18n.Get("ship.none", new { item = ItemRegistry.GetDataOrErrorItem(qid).DisplayName }));
@@ -696,25 +995,22 @@ internal sealed class Macros
             foreach (Item stack in stacks)
             {
                 if (remaining <= 0) break;
-                if (!includeBundleItems && BundleHelper.BundleNeeding(stack) is { } bundle)
-                {
-                    // Keep one for the bundle; ship the rest.
-                    int keep = 1;
-                    int canShip = Math.Max(0, Math.Min(remaining, stack.Stack - keep));
-                    skipped.Add(I18n.Get("ship.kept-for-bundle", new { item = stack.DisplayName, bundle }));
-                    if (canShip > 0) { toShip.Add((stack, canShip)); remaining -= canShip; }
-                    continue;
-                }
-                int n = Math.Min(remaining, stack.Stack);
-                toShip.Add((stack, n));
+                considered.Add(stack);
+                int planned = toShip.GetValueOrDefault(stack);
+                int n = Math.Min(remaining, stack.Stack - Keep(stack) - planned);
+                if (n <= 0) continue;
+                toShip[stack] = planned + n;
                 remaining -= n;
             }
         }
         if (toShip.Count == 0)
-            throw JobContext.Fail(I18n.Get("fail.nothing-to-ship", new { why = string.Join("; ", skipped) }));
+            throw JobContext.Fail(I18n.Get("fail.nothing-to-ship", new { why = string.Join("; ", skipped.Concat(Kept())) }));
 
-        int value = toShip.Sum(t => Utility.getSellToStorePriceOfItem(t.item, countStack: false) * t.count);
-        string list = I18n.List(toShip.Select(t => $"{t.item.DisplayName} x{t.count}"));
+        HolidayChecks.Require(this.Cfg, Permission.Ship);
+        if (HolidayChecks.Active(this.Cfg) is { } holiday && !toShip.Any(entry => HolidayChecks.Available(holiday, entry.Key) > 0))
+            HolidayChecks.Removal(this.Cfg, HolidayItemSite.Ship, toShip.Keys.First(), 1);
+        int value = toShip.Sum(t => Utility.getSellToStorePriceOfItem(t.Key, countStack: false) * t.Value);
+        string list = I18n.List(toShip.Select(t => $"{t.Key.DisplayName} x{t.Value}"));
         bool yes = false;
         foreach (object? s in Confirm.Ask(ctx, this.Cfg, this.helper, Permission.Ship, I18n.Get("ask.ship", new { items = list, value }), a => yes = a))
             yield return s;
@@ -725,14 +1021,24 @@ internal sealed class Macros
         Building bin = farm.buildings.FirstOrDefault(b => b is ShippingBin) ?? throw JobContext.Fail(I18n.Get("fail.no-bin"));
         foreach (object? s in Navigation.WalkTo(ctx, "Farm", null))
             yield return s;
-        foreach (object? s in Navigation.WalkWithinMap(ctx, new Point(bin.tileX.Value, bin.tileY.Value), adjacent: true))
+        foreach (object? s in Navigation.WalkWithinMap(ctx, farm, new Point(bin.tileX.Value, bin.tileY.Value), adjacent: true))
             yield return s;
         Actions.Face(new Point(bin.tileX.Value, bin.tileY.Value));
 
         var shipped = new List<string>();
-        foreach (var (item, n) in toShip)
+        var shipments = new List<ShippedItem>();
+        ctx.Report["shipments"] = shipments;
+        reserves = this.CampaignReserves(includeBundleItems);
+        skipped.AddRange(Kept());
+        foreach (var (item, planned) in toShip)
         {
+            Confirm.RequireFarmhandPermission(this.Cfg, Permission.Ship);
             if (!Game1.player.Items.Contains(item))
+                continue;
+            int n = Math.Min(planned, item.Stack - Keep(item));
+            if (n > 0)
+                n = HolidayChecks.Removal(this.Cfg, HolidayItemSite.Ship, item, n, allowLess: true);
+            if (n <= 0)
                 continue;
             if (n >= item.Stack)
             {
@@ -748,11 +1054,14 @@ internal sealed class Macros
                 farm.lastItemShipped = part;
             }
             shipped.Add($"{item.DisplayName} x{n}");
+            shipments.Add(ShippedItem.Capture(item, n, item.sellToStorePrice(-1L) * n));
             ctx.Progress("shipping");
             yield return new WaitTicks(10);
         }
         ctx.Report["shipped"] = shipped;
-        ctx.Report["estimatedValue"] = value;
+        int shippedValue = shipments.Sum(item => item.Value);
+        ctx.Report["estimatedValue"] = shippedValue;
+        ctx.ReportSummary = I18n.Get("job.shipped", new { count = shipments.Sum(item => item.Count), value = shippedValue.ToString("N0") });
         if (skipped.Count > 0)
             ctx.Report["skipped"] = skipped;
     }
@@ -765,10 +1074,14 @@ internal sealed class Macros
             yield return s;
         Chest box = chest!;
         var toStore = Game1.player.Items.Where(i => i != null && !(i is Tool) &&
-            (allButTools || (items?.Any(q => StateTools.FindItemId(q) == i.QualifiedItemId || i.DisplayName.Equals(q.Trim(), StringComparison.OrdinalIgnoreCase)) ?? false))).ToList();
+            (allButTools || (items?.Any(q => StateTools.SameItem(i, StateTools.FindItemId(q) ?? "", q)) ?? false))).ToList();
+        // Nothing to store is a failure that says so, not "done, stored []". Inside a routine (which runs the same steps
+        // every day) an empty backpack is normal: the step stays done there.
+        if (toStore.Count == 0 && !ctx.AlwaysAsk)
+            throw JobContext.Fail(I18n.Get("fail.nothing-to-store", new { items = allButTools ? "-" : string.Join(", ", items ?? new List<string>()) }));
         var stored = new List<string>();
         bool locked = false;
-        foreach (object? s in LockChest(box, ok => locked = ok))
+        foreach (object? s in LockChest(ctx, box, ok => locked = ok))
             yield return s;
         if (!locked)
             throw JobContext.Fail(I18n.Get("fail.chest-in-use"));
@@ -783,6 +1096,7 @@ internal sealed class Macros
             box.GetMutex().ReleaseLock();
         }
         ctx.Report["stored"] = stored;
+        ctx.ReportSummary = I18n.Get("job.stored", new { count = stored.Count });
         ctx.Progress();
     }
 
@@ -794,15 +1108,21 @@ internal sealed class Macros
         foreach (Item item in items)
         {
             int before = item.Stack;
+            // Take the item out of the backpack before the chest takes it, as the game's chest menu does: an item in two
+            // net lists at once changes its net parent, which co-op logs as a warning and can desync between players.
+            int slot = Game1.player.Items.IndexOf(item);
+            if (slot >= 0)
+                Game1.player.Items[slot] = null;
             Item? left = box.addItem(item);
             if (left == null)
             {
-                Game1.player.removeItemFromInventory(item);
                 stored.Add($"{item.DisplayName} x{before}");
             }
             else
             {
-                // Part of the stack may have gone onto existing stacks.
+                // Part of the stack may have gone onto existing stacks; the rest goes back where it was.
+                if (slot >= 0)
+                    Game1.player.Items[slot] = left;
                 if (left.Stack < before)
                     stored.Add($"{item.DisplayName} x{before - left.Stack}");
                 full = true;
@@ -813,19 +1133,32 @@ internal sealed class Macros
     }
 
     /// <summary>Take a chest's lock, as the game does when a player opens it, so two players never change it at once. Waits up to two seconds.</summary>
-    public static IEnumerable LockChest(Chest box, Action<bool> done)
+    private static IEnumerable LockChest(JobContext ctx, Chest box, Action<bool> done)
     {
         bool? got = null;
+        bool waiting = true;
         NetMutex mutex = box.GetMutex();
-        mutex.RequestLock(() => got = true, () => got = false);
+        mutex.RequestLock(() =>
+        {
+            if (waiting && !ctx.Ended)
+            {
+                got = true;
+                ctx.ReleasePendingLock = mutex.ReleaseLock;
+            }
+            else
+                mutex.ReleaseLock(); // The host can grant the lock after the job stopped waiting.
+        }, () => got = false);
         for (int t = 0; t < 120 && got == null; t++)
             yield return null;
-        if (got != true && mutex.IsLockHeld())
-            got = true;
-        done(got == true);
+        waiting = false;
+        ctx.ReleasePendingLock = null;
+        done(got == true && mutex.IsLockHeld());
     }
 
-    public IEnumerable Take(JobContext ctx, string itemQuery, int? count, Point? chestTile, string? location, int minQuality = 0, string? chestId = null)
+    public IEnumerable CraftItems(JobContext ctx, string item, int count) =>
+        Crafting.Run(ctx, this.Cfg, this.helper, item, count);
+
+    public IEnumerable Take(JobContext ctx, string itemQuery, int? count, Point? chestTile, string? location, int minQuality = 0, string? chestId = null, Action? beforeWithdraw = null)
     {
         string qid = StateTools.FindItemId(itemQuery) ?? throw JobContext.Fail(I18n.Get("fail.no-item", new { name = itemQuery }));
         string name = ItemRegistry.GetDataOrErrorItem(qid).DisplayName;
@@ -835,21 +1168,35 @@ internal sealed class Macros
         foreach (object? s in this.GoToChest(ctx, chestTile, location, c => chest = c, prefer: c => c.GetItemsForPlayer().Any(Matches), allowFridge: true, chestId: chestId))
             yield return s;
         Chest box = chest!;
-        StardewValley.Inventories.IInventory items = box.GetItemsForPlayer();
-        int want = count ?? int.MaxValue, got = 0;
-        // Lowest quality that is good enough first, so better items stay for later.
-        foreach (Item item in items.Where(Matches).OrderBy(i => i.Quality).ToList())
+        bool locked = false;
+        foreach (object? step in LockChest(ctx, box, ok => locked = ok))
+            yield return step;
+        if (!locked)
+            throw JobContext.Fail(I18n.Get("fail.chest-in-use"));
+        int got = 0;
+        try
         {
-            if (got >= want) break;
-            int n = Math.Min(want - got, item.Stack);
-            Item part = n == item.Stack ? item : item.getOne();
-            part.Stack = n;
-            if (!Game1.player.couldInventoryAcceptThisItem(part)) { ctx.Problems.Add("The backpack is full."); break; }
-            if (part == item) items.Remove(item); else item.Stack -= n;
-            Game1.player.addItemToInventory(part);
-            got += n;
+            beforeWithdraw?.Invoke();
+            StardewValley.Inventories.IInventory items = box.GetItemsForPlayer();
+            int want = count ?? int.MaxValue;
+            // Lowest quality that is good enough first, so better items stay for later.
+            foreach (Item item in items.Where(Matches).OrderBy(i => i.Quality).ToList())
+            {
+                if (got >= want) break;
+                int n = Math.Min(want - got, item.Stack);
+                Item part = n == item.Stack ? item : item.getOne();
+                part.Stack = n;
+                if (!Game1.player.couldInventoryAcceptThisItem(part)) { ctx.Problems.Add("The backpack is full."); break; }
+                if (part == item) items.Remove(item); else item.Stack -= n;
+                Game1.player.addItemToInventory(part);
+                got += n;
+            }
+            items.RemoveEmptySlots();
         }
-        items.RemoveEmptySlots();
+        finally
+        {
+            box.GetMutex().ReleaseLock();
+        }
         if (got == 0 && ctx.Problems.Contains("The backpack is full."))
             throw JobContext.Fail(I18n.Get("fail.backpack-full-take", new { item = name }));
         if (got == 0)
@@ -857,90 +1204,22 @@ internal sealed class Macros
                 ? I18n.Get("fail.chest-lacks-quality", new { item = name, quality = I18n.Get("quality." + ItemFinder.QualityName(minQuality)) })
                 : I18n.Get("fail.chest-lacks", new { item = name }));
         ctx.Report["took"] = $"{name} x{got}";
+        ctx.ReportSummary = I18n.Get("job.took", new { item = name, count = got });
         ctx.Progress();
     }
 
     // ---------------------------------------------------------------- put things away
 
-    /// <summary>
-    /// Empty the backpack into the player's own chests the way they already sort them: each item to the chest holding
-    /// most of it, else most stacks of its kind. Tools, the toolbar row (unless included) and the item in hand stay.
-    /// </summary>
     public IEnumerable PutAway(JobContext ctx, bool includeToolbar, List<string>? only)
     {
-        int hand = Game1.player.CurrentToolIndex;
-        var (boxes, chests) = StorageBoxes();
-        var pack = Game1.player.Items.Select((item, slot) => (item, slot)).Where(x => x.item != null)
-            .Select(x => new PackItem
-            {
-                Slot = x.slot,
-                Id = x.item!.QualifiedItemId,
-                Name = x.item.DisplayName,
-                Category = x.item.Category,
-                Stack = x.item.Stack,
-                IsTool = x.item is Tool,
-            }).ToList();
-        Func<PackItem, bool>? asked = only is { Count: > 0 }
-            ? i => only.Any(q => StateTools.FindItemId(q) == i.Id || i.Name.Equals(q.Trim(), StringComparison.OrdinalIgnoreCase))
-            : null;
-        List<PutAwayStep> plan = PutAwayPlan.Plan(pack, boxes, includeToolbar, hand, asked);
-
-        var stored = new List<string>();
-        var stayed = new List<string>();
-        foreach (var group in PutAwayPlan.ByMap(plan, Game1.currentLocation.NameOrUniqueName))
-        {
-            foreach (var byBox in group.GroupBy(st => st.To!.Index))
-            {
-                Box box = byBox.First().To!;
-                Chest target = chests[box.Index];
-                string where = ChestWords(box, target);
-                string? failed = null;
-                foreach (object? st in Attempt(this.GoToChest(ctx, new Point(box.X, box.Y), box.Map, _ => { }, allowFridge: true), why => failed = why))
-                    yield return st;
-                if (failed != null)
-                {
-                    ctx.Problems.Add($"Could not reach {where}: {failed}");
-                    stayed.AddRange(byBox.Select(st => $"{st.Item.Name} x{st.Item.Stack} (could not reach {where})"));
-                    continue;
-                }
-                bool locked = false;
-                foreach (object? st in LockChest(target, ok => locked = ok))
-                    yield return st;
-                if (!locked)
-                {
-                    ctx.Problems.Add($"Someone else has {where} open.");
-                    stayed.AddRange(byBox.Select(st => $"{st.Item.Name} x{st.Item.Stack} ({where} is open)"));
-                    continue;
-                }
-                try
-                {
-                    // The real items, found again by slot: walking does not move them.
-                    var items = byBox.Select(st => Game1.player.Items[st.Item.Slot]).Where(i => i != null).ToList();
-                    var put = PutInto(target, items, out bool full);
-                    stored.AddRange(put.Select(t => $"{t} → {where}"));
-                    if (full)
-                    {
-                        ctx.Problems.Add($"{char.ToUpperInvariant(where[0])}{where.Substring(1)} is full.");
-                        stayed.AddRange(items.Where(i => Game1.player.Items.Contains(i)).Select(i => $"{i.DisplayName} x{i.Stack} ({where} is full)"));
-                    }
-                }
-                finally
-                {
-                    target.GetMutex().ReleaseLock();
-                }
-                ctx.Progress();
-            }
-        }
-
-        foreach (PutAwayStep st in plan.Where(st => st.To == null && st.Why is not PutAwayPlan.Stays_Tool and not PutAwayPlan.Stays_NotAsked))
-            stayed.Add($"{st.Item.Name} x{st.Item.Stack} ({st.Why})");
-        ctx.Report["stored"] = stored;
-        ctx.Report["stayed"] = stayed;
-        if (stored.Count == 0 && !includeToolbar && Game1.player.MaxItems <= PutAwayPlan.ToolbarSlots && plan.Any(st => st.Why == PutAwayPlan.Stays_Toolbar))
+        var storage = new StorageReport();
+        foreach (object? step in this.PutAwayItems(ctx, storage, includeToolbar, only, null))
+            yield return step;
+        ctx.Report["stored"] = storage.Stored;
+        ctx.Report["stayed"] = storage.Stayed;
+        ctx.ReportSummary = I18n.Get("job.stored", new { count = storage.Stored.Count });
+        if (storage.Stored.Count == 0 && !includeToolbar && Game1.player.MaxItems <= PutAwayPlan.ToolbarSlots)
             ctx.Report["note"] = "The backpack is only the toolbar row, which is kept by default. Say so (includeToolbar) to put those items away too.";
-        else if (stored.Count == 0 && boxes.Count == 0)
-            ctx.Report["note"] = "There are no chests to sort into yet.";
-        ctx.Report["how"] = "Computed: each item went to the chest that already held most of it, else the one with most stacks of its kind (at least two).";
     }
 
     /// <summary>
@@ -952,10 +1231,10 @@ internal sealed class Macros
         var boxes = new List<Box>();
         var chests = new List<Chest>();
         FarmHouse myHome = Utility.getHomeOfFarmer(Game1.player);
-        void Add(GameLocation loc, Point tile, Chest c)
+        void Add(GameLocation loc, Point tile, Chest c, bool isFridge)
         {
-            var box = new Box { Index = boxes.Count, Map = loc.NameOrUniqueName, X = tile.X, Y = tile.Y };
-            foreach (Item? i in c.Items)
+            var box = new Box { Index = boxes.Count, Map = loc.NameOrUniqueName, X = tile.X, Y = tile.Y, IsFridge = isFridge };
+            foreach (Item? i in c.GetItemsForPlayer())
             {
                 if (i != null)
                     box.Stacks.Add((i.QualifiedItemId, i.Category, i.Stack));
@@ -967,29 +1246,32 @@ internal sealed class Macros
         {
             if (loc is FarmHouse home && home != myHome)
                 return true;
-            if (loc.GetFridge(onlyUnlocked: true) is { } fridge && loc.GetFridgePosition() is { } fridgeTile)
-                Add(loc, fridgeTile, fridge);
+            if ((!Context.IsMultiplayer || loc == myHome)
+                && loc.GetFridge(onlyUnlocked: true) is { } fridge && loc.GetFridgePosition() is { } fridgeTile)
+                Add(loc, fridgeTile, fridge, isFridge: true);
             foreach (var pair in loc.objects.Pairs)
             {
-                if (pair.Value is Chest c && ItemFinder.IsStorageChest(c) && c.SpecialChestType != Chest.SpecialChestTypes.JunimoChest)
-                    Add(loc, new Point((int)pair.Key.X, (int)pair.Key.Y), c);
+                // In co-op a matching stack doesn't establish ownership. Use the player's home or a chest
+                // explicitly owned by them. Unowned shared chests are skipped even for the host.
+                if (pair.Value is Chest c && ItemFinder.IsStorageChest(c) && c.SpecialChestType != Chest.SpecialChestTypes.JunimoChest
+                    && (!Context.IsMultiplayer || c.owner.Value == Game1.player.UniqueMultiplayerID
+                        || (c.owner.Value == 0 && loc == myHome)))
+                    Add(loc, new Point((int)pair.Key.X, (int)pair.Key.Y), c, isFridge: c.fridge.Value);
             }
             return true;
         });
         return (boxes, chests);
     }
 
-    /// <summary>"the big chest on the farm (68,17)", "the fridge in the farmhouse (6,4)".</summary>
     private static string ChestWords(Box box, Chest c)
     {
-        GameLocation? loc = Game1.getLocationFromName(box.Map);
-        string map = loc switch { Farm => "on the farm", FarmHouse => "in the farmhouse", { } l => $"in {l.DisplayName}", null => $"in {box.Map}" };
-        string what = loc?.GetFridge(onlyUnlocked: false) == c ? "the fridge" : c.fridge.Value ? "the mini-fridge" : $"the {c.DisplayName.ToLowerInvariant()}";
-        return $"{what} {map} ({box.X},{box.Y})";
+        GameLocation? location = Game1.getLocationFromName(box.Map);
+        string chest = location?.GetFridge(onlyUnlocked: false) == c ? I18n.Get("store.fridge") : c.DisplayName;
+        return I18n.Get("store.chest-position", new { chest, x = box.X, y = box.Y, map = location?.DisplayName ?? box.Map });
     }
 
     /// <summary>Run a step; a failure (not a stop or cancel) is passed to <paramref name="failed"/> instead of ending the job.</summary>
-    private static IEnumerable Attempt(IEnumerable step, Action<string> failed)
+    internal static IEnumerable Attempt(IEnumerable step, Action<string> failed)
     {
         IEnumerator e = step.GetEnumerator();
         while (true)
@@ -1026,10 +1308,10 @@ internal sealed class Macros
                 yield return s;
             foreach (object? s in Navigation.WalkTo(ctx, hit.loc.NameOrUniqueName, null))
                 yield return s;
-            foreach (object? s in Navigation.WalkWithinMap(ctx, hit.tile, adjacent: true))
+            foreach (object? s in ClaimChest(ctx, hit.loc, hit.tile))
                 yield return s;
-            Actions.Face(hit.tile);
-            found(hit.box);
+            foreach (object? s in WalkToChest(ctx, hit.loc, (hit.tile, hit.box), found))
+                yield return s;
             yield break;
         }
 
@@ -1047,24 +1329,53 @@ internal sealed class Macros
             chests.Add((fridgeTile, fridge));
         if (chests.Count == 0)
             throw JobContext.Fail(I18n.Get("fail.no-chest", new { place = loc.DisplayName }));
-        (Point tile, Chest box) pick;
-        if (chestTile is { } t)
+        if (chestTile is { } tile)
         {
-            pick = chests.FirstOrDefault(c => c.tile == t);
+            var pick = chests.FirstOrDefault(c => c.tile == tile);
             if (pick.box == null)
                 throw JobContext.Fail(I18n.Get("fail.no-chest-at-tile"));
+            foreach (object? step in ClaimChest(ctx, loc, tile))
+                yield return step;
+            foreach (object? step in WalkToChest(ctx, loc, pick, found))
+                yield return step;
+            yield break;
         }
-        else
+
+        var candidates = prefer == null ? chests : chests.Where(c => prefer(c.box)).ToList();
+        if (candidates.Count == 0)
+            candidates = chests;
+        foreach (var pick in candidates.OrderBy(c => Math.Abs(c.tile.X - me.X) + Math.Abs(c.tile.Y - me.Y)))
         {
-            var candidates = prefer == null ? chests : chests.Where(c => prefer(c.box)).ToList();
-            if (candidates.Count == 0)
-                candidates = chests;
-            pick = candidates.OrderBy(c => Math.Abs(c.tile.X - me.X) + Math.Abs(c.tile.Y - me.Y)).First();
+            bool claimed = false;
+            foreach (object? step in ctx.ClaimTile(loc, pick.tile, "farmhand.targets-chests", ok => claimed = ok))
+                yield return step;
+            if (!claimed)
+                continue;
+            foreach (object? step in WalkToChest(ctx, loc, pick, found))
+                yield return step;
+            yield break;
         }
-        foreach (object? s in Navigation.WalkWithinMap(ctx, pick.tile, adjacent: true))
-            yield return s;
-        Actions.Face(pick.tile);
-        found(pick.box);
+        throw JobContext.Fail(I18n.Get("farmhand.chests-claimed"));
+    }
+
+    private static IEnumerable ClaimChest(JobContext ctx, GameLocation loc, Point tile)
+    {
+        bool claimed = false;
+        foreach (object? step in ctx.ClaimTile(loc, tile, "farmhand.targets-chests", ok => claimed = ok))
+            yield return step;
+        if (!claimed)
+            throw JobContext.Fail(I18n.Get("farmhand.chests-claimed"));
+    }
+
+    private static IEnumerable WalkToChest(JobContext ctx, GameLocation loc, (Point Tile, Chest Box) pick, Action<Chest> found)
+    {
+        foreach (object? step in Navigation.WalkWithinMap(ctx, loc, pick.Tile, adjacent: true))
+            yield return step;
+        if ((!loc.objects.TryGetValue(pick.Tile.ToVector2(), out var current) || current != pick.Box)
+            && (loc.GetFridge(onlyUnlocked: true) != pick.Box || loc.GetFridgePosition() != pick.Tile))
+            throw JobContext.Fail(I18n.Get("fail.chest-gone"));
+        Actions.Face(pick.Tile);
+        found(pick.Box);
     }
 
     /// <summary>Another farmer's house: their chests are theirs, so ask first (never a standing yes, not even in full self-play).</summary>
@@ -1108,9 +1419,15 @@ internal sealed class Macros
 
     public IEnumerable Gift(JobContext ctx, string npcName, string itemQuery)
     {
+        HolidayChecks.Require(this.Cfg, Permission.Gift);
         NPC who = FindNpc(npcName);
         string qid = StateTools.FindItemId(itemQuery) ?? throw JobContext.Fail(I18n.Get("fail.no-item", new { name = itemQuery }));
-        Item item = Game1.player.Items.FirstOrDefault(i => i?.QualifiedItemId == qid) ?? throw JobContext.Fail(I18n.Get("fail.not-in-backpack", new { item = ItemRegistry.GetDataOrErrorItem(qid).DisplayName }));
+        Item item = Game1.player.Items.FirstOrDefault(i => StateTools.SameItem(i, qid, itemQuery)) ?? throw JobContext.Fail(I18n.Get("fail.not-in-backpack", new { item = ItemRegistry.GetDataOrErrorItem(qid).DisplayName }));
+        if (HolidayChecks.Active(this.Cfg) is { } holiday)
+        {
+            item = Game1.player.Items.FirstOrDefault(i => StateTools.SameItem(i, qid, itemQuery) && HolidayChecks.Available(holiday, i) > 0) ?? item;
+            HolidayChecks.Removal(this.Cfg, HolidayItemSite.Gift, item, 1);
+        }
         bool yes = false;
         foreach (object? s in Confirm.Ask(ctx, this.Cfg, this.helper, Permission.Gift, I18n.Get("ask.gift", new { item = item.DisplayName, npc = who.displayName }), a => yes = a))
             yield return s;
@@ -1118,6 +1435,8 @@ internal sealed class Macros
             throw JobContext.Fail(I18n.Get("fail.said-no-gift"));
         foreach (object? s in this.ApproachNpc(ctx, who))
             yield return s;
+        Confirm.RequireFarmhandPermission(this.Cfg, Permission.Gift);
+        HolidayChecks.Removal(this.Cfg, HolidayItemSite.Gift, item, 1);
         int giftsBefore = Game1.player.friendshipData.TryGetValue(who.Name, out Friendship f0) ? f0.GiftsToday : 0;
         Actions.Select(i => i == item);
         ctx.ExpectingMenu = true;
@@ -1143,9 +1462,9 @@ internal sealed class Macros
     public IEnumerable GoToBed(JobContext ctx)
     {
         FarmHouse home = Utility.getHomeOfFarmer(Game1.player);
-        Point bed = home.GetPlayerBedSpot();
         foreach (object? s in Navigation.WalkTo(ctx, home.NameOrUniqueName, null))
             yield return s;
+        Point bed = home.GetPlayerBedSpot();
 
         // Already on the bed (for example after answering "No"): the game asks again only when the farmer steps onto it anew.
         HashSet<Point> beds = Navigation.BedTiles(home);
@@ -1156,19 +1475,19 @@ internal sealed class Macros
                 .OrderBy(t => Math.Abs(t.X - me.X) + Math.Abs(t.Y - me.Y)).Cast<Point?>().FirstOrDefault();
             if (off is { } step)
             {
-                foreach (object? s in Navigation.WalkWithinMap(ctx, step, adjacent: false))
+                foreach (object? s in Navigation.WalkWithinMap(ctx, home, step, adjacent: false))
                     yield return s;
             }
         }
 
         // Stepping onto the bed makes the game ask "Go to sleep for the night?", usually before the walk ends.
         ctx.ExpectingMenu = true;
-        IEnumerator walk = Navigation.WalkWithinMap(ctx, bed, adjacent: false).GetEnumerator();
+        IEnumerator walk = Navigation.WalkWithinMap(ctx, home, bed, adjacent: false).GetEnumerator();
         while (Game1.activeClickableMenu is not DialogueBox)
         {
             bool more;
             try { more = walk.MoveNext(); }
-            catch (JobStop) when (Game1.activeClickableMenu is DialogueBox) { break; }
+            catch (JobStop stop) when (!stop.UnexpectedWarp && Game1.activeClickableMenu is DialogueBox) { break; }
             if (!more) break;
             yield return walk.Current;
         }
@@ -1182,7 +1501,8 @@ internal sealed class Macros
         {
             Response yes = box.responses.FirstOrDefault(r => r.responseKey == "Yes") ?? box.responses.First();
             home.answerDialogue(yes);
-            box.closeDialogue();
+            if (Game1.activeClickableMenu == box)
+                box.closeDialogue();
             ctx.Report["sleeping"] = true;
             ctx.Progress("going to sleep");
         }

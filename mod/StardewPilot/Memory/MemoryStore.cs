@@ -3,7 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using StardewModdingAPI;
+using StardewPilot.Planner;
+using StardewPilot.Tools;
 using StardewValley;
 
 namespace StardewPilot.Memory;
@@ -14,7 +18,7 @@ namespace StardewPilot.Memory;
 /// Memory follows the game's save: writes during a day are pending and only reach disk when the game
 /// reports that it saved. Quitting mid-day discards them, just as the game discards the day.
 /// </summary>
-internal sealed class MemoryStore
+internal sealed partial class MemoryStore
 {
     private readonly string root;
     private readonly IMonitor monitor;
@@ -26,6 +30,8 @@ internal sealed class MemoryStore
         this.root = Path.Combine(modFolder, "data");
         this.monitor = monitor;
     }
+
+    public string MorningsFolder => Path.Combine(this.root, "otheryou", "mornings");
 
     /// <summary>Folder for the current farm and player, for example data/Test_454395324/player-123.</summary>
     public string FarmFolder
@@ -55,6 +61,7 @@ internal sealed class MemoryStore
     }
 
     public string Notes => this.Read(this.NotesPath);
+    public string EffectiveGoal(ModConfig config) => config.Holiday is { Active: true } run ? run.Contract.Goal : this.Goal;
     public string Goal => this.Read(this.GoalPath).Trim();
 
     /// <summary>Today's plan, or empty if the stored plan is from another day.</summary>
@@ -76,23 +83,10 @@ internal sealed class MemoryStore
         if (Directory.Exists(this.DaysFolder))
             foreach (string f in Directory.GetFiles(this.DaysFolder, "*.md"))
                 keys.Add(Path.GetFileNameWithoutExtension(f));
-        foreach (string p in this.pending.Where(kv => kv.Value != null && kv.Key.StartsWith(this.DaysFolder)).Select(kv => kv.Key))
+        foreach (string p in this.pending.Keys.Where(path => Path.GetDirectoryName(path) == this.DaysFolder))
             keys.Add(Path.GetFileNameWithoutExtension(p));
-        string today = DateKey();
-        return keys.Where(k => k != today)
-            .OrderByDescending(SortKey)
-            .Take(count)
-            .Select(k => (k, this.Read(this.SummaryPath(k))))
-            .ToList();
-    }
-
-    /// <summary>Sortable number for Y1-spring-04 style keys.</summary>
-    public static int SortKey(string key)
-    {
-        var m = Regex.Match(key, @"^Y(\d+)-(\w+)-(\d+)$");
-        if (!m.Success) return 0;
-        int season = Array.IndexOf(new[] { "spring", "summer", "fall", "winter" }, m.Groups[2].Value);
-        return int.Parse(m.Groups[1].Value) * 1000 + season * 100 + int.Parse(m.Groups[3].Value);
+        return DayRecordRules.PriorDates(keys, DateKey()).Take(count)
+            .Select(key => (key, this.Read(this.SummaryPath(key)))).ToList();
     }
 
     // ------------------------------------------------------------ morning briefing record (written at once)
@@ -143,6 +137,235 @@ internal sealed class MemoryStore
     private string HabitsPath => Path.Combine(this.FarmFolder, "habits.md");
 
     public void WriteActivity(string dateKey, string json) => this.pending[this.ActivityPath(dateKey)] = json;
+
+    private string CampaignsPath => Path.Combine(this.FarmFolder, "campaigns.json");
+
+    public CampaignState ReadCampaigns() => CampaignState.Read(this.Read(this.CampaignsPath));
+
+    public void WriteCampaigns(CampaignState state) => this.pending[this.CampaignsPath] = state.Serialize();
+
+    private string SelfPlayFolder => Path.Combine(this.FarmFolder, "selfplay");
+
+    public DailyFacts? ReadDayFacts(string date) => this.ReadJson<DailyFacts>(Path.Combine(this.DaysFolder, date + ".facts.json"));
+
+    public void WriteDayFacts(DailyFacts facts) =>
+        this.pending[Path.Combine(this.DaysFolder, facts.Date + ".facts.json")] = facts.Serialize();
+
+    public string TimelinePath(string date) => Path.Combine(this.SelfPlayFolder, date + ".timeline.jsonl");
+
+    /// <summary>How a self-played day went (see ModEntry.WriteSelfPlayRecord), saved with the game.</summary>
+    public void WriteSelfPlayRecord(string dateKey, string json) => this.pending[Path.Combine(this.SelfPlayFolder, dateKey + ".json")] = json;
+
+    public JObject? ReadSelfPlayRecord(string date)
+    {
+        try { return JObject.Parse(this.Read(Path.Combine(this.SelfPlayFolder, date + ".json"))); }
+        catch (JsonException) { return null; }
+    }
+
+    public void AddRecordedUsage(string date, int requests, long tokens)
+    {
+        if (this.ReadSelfPlayRecord(date) is not { } record)
+            return;
+        record["requests"] = (record.Value<int?>("requests") ?? 0) + requests;
+        record["tokens"] = (record.Value<long?>("tokens") ?? 0) + tokens;
+        string path = Path.Combine(this.SelfPlayFolder, date + ".json");
+        string json = record.ToString(Formatting.Indented);
+        if (this.pending.ContainsKey(path))
+        {
+            this.pending[path] = json;
+            return;
+        }
+        // Only usage changes here. The game save for this record already finished.
+        string temporary = path + ".tmp";
+        File.WriteAllText(temporary, json);
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    private IEnumerable<string> PriorSelfPlayDates()
+    {
+        var keys = new HashSet<string>();
+        if (Directory.Exists(this.SelfPlayFolder))
+            foreach (string file in Directory.GetFiles(this.SelfPlayFolder, "*.json"))
+                keys.Add(Path.GetFileNameWithoutExtension(file));
+        foreach (string path in this.pending.Keys.Where(k => Path.GetDirectoryName(k) == this.SelfPlayFolder))
+            keys.Add(Path.GetFileNameWithoutExtension(path));
+        return DayRecordRules.PriorDates(keys, DateKey());
+    }
+
+    private IEnumerable<JObject> RecentSelfPlayRecords(int days) =>
+        this.PriorSelfPlayDates().Take(days).Select(this.ReadSelfPlayRecord).OfType<JObject>();
+
+    public IEnumerable<(string date, JArray jobs)> RecentRecordedJobs(int days) =>
+        this.PriorSelfPlayDates().Select(date => (date, jobs: this.ReadSelfPlayRecord(date)?["jobEntries"] as JArray))
+            .Where(day => day.jobs != null).DistinctBy(day => DayRecordRules.SortKey(day.date)).Take(days)
+            .Select(day => (day.date, day.jobs!));
+
+    internal static List<TroubleEntry> ReadTroubles(JObject record)
+    {
+        try { return record["troubles"]?.ToObject<List<TroubleEntry>>() ?? new(); }
+        catch (JsonException) { return new(); }
+    }
+
+    /// <summary>The failed jobs of the most recent self-played days before today (pending records win).</summary>
+    public List<TroubleEntry> RecentTroubles(int days) =>
+        this.RecentSelfPlayRecords(days).SelectMany(ReadTroubles).ToList();
+
+    public int RecentBackpackStops(int days) =>
+        this.RecentSelfPlayRecords(days).Sum(record =>
+            record.Value<int?>("fullBackpackStops") ?? DayRecordRules.CountBackpackStops(ReadTroubles(record)));
+
+    public void FinalizeSelfPlayRecord(string date, JObject record)
+    {
+        string path = Path.Combine(this.SelfPlayFolder, date + ".json");
+        if (this.pending.ContainsKey(path))
+            this.pending[path] = record.ToString();
+        else
+            this.WriteImmediate(path, record.ToString());
+    }
+
+    public const string OtherYouFolderName = OtherYouRules.FolderName;
+    private const string LetterFolderName = "letters";
+    private string LetterFolder => Path.Combine(this.FarmFolder, LetterFolderName);
+
+    private static string LetterReceiptPath(string farmFolder, string date, string folder) =>
+        Path.Combine(farmFolder, folder, date + ".read");
+
+    public bool HasLetterReceipt(string date, string folder = LetterFolderName) => File.Exists(LetterReceiptPath(this.FarmFolder, date, folder));
+
+    public void MarkLetterRead(string farmFolder, string date, string folder = LetterFolderName)
+    {
+        string path = LetterReceiptPath(farmFolder, date, folder);
+        if (!File.Exists(path))
+            this.WriteImmediate(path, "read\n");
+    }
+
+    public bool WriteWhatIf(WhatIfQuestion question) => this.WriteImmediate(WhatIfQuestion.PendingPath(this.FarmFolder),
+        System.Text.Json.JsonSerializer.Serialize(question, DailyFacts.Json));
+
+    public bool WriteLetter(string date, string text, string folder = LetterFolderName) =>
+        this.WriteImmediate(Path.Combine(this.FarmFolder, folder, date + ".txt"), text);
+
+    public IEnumerable<(string date, string text)> Letters(string farmFolder, string kind = LetterFolderName)
+    {
+        string folder = Path.Combine(farmFolder, kind);
+        if (!Directory.Exists(folder))
+            yield break;
+        foreach (string path in Directory.GetFiles(folder, "*.txt"))
+            yield return (Path.GetFileNameWithoutExtension(path), this.Read(path));
+    }
+
+    public bool PruneLetters(int oldestSortKey)
+    {
+        if (!Directory.Exists(this.LetterFolder))
+            return false;
+        bool removed = false;
+        foreach (string path in Directory.GetFiles(this.LetterFolder, "*.txt"))
+        {
+            if (DayRecordRules.SortKey(Path.GetFileNameWithoutExtension(path)) >= oldestSortKey)
+                continue;
+            try { File.Delete(path); removed = true; }
+            catch (IOException ex) { this.monitor.Log(ex.Message, LogLevel.Warn); }
+        }
+        return removed;
+    }
+
+    private bool WriteImmediate(string path, string text)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path + ".tmp", text);
+            File.Move(path + ".tmp", path, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            this.monitor.Log($"Could not write {path}: {ex.Message}", LogLevel.Warn);
+            return false;
+        }
+    }
+
+    private string FarmPlansFolder => Path.Combine(this.FarmFolder, "plans");
+    private IEnumerable<string> FarmPlanFiles() =>
+        Directory.Exists(this.FarmPlansFolder) ? Directory.EnumerateFiles(this.FarmPlansFolder, "*.json") : Enumerable.Empty<string>();
+
+    public FarmPlan? ReadFarmPlan(bool throwOnFailure = true)
+    {
+        try
+        {
+            string? path = this.FarmPlanFiles().SingleOrDefault();
+            return path == null ? null : FarmPlanJson.Read(File.ReadAllText(path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            this.monitor.Log($"Could not read the farm plan: {ex.Message}", LogLevel.Warn);
+            if (throwOnFailure)
+                throw new ToolError(I18n.Get("planner.read-failed"));
+            return null;
+        }
+    }
+
+    public bool WriteFarmPlan(FarmPlan plan)
+    {
+        string path = Path.Combine(this.FarmPlansFolder, plan.Id.ToString("N") + ".json");
+        try
+        {
+            // Rename the old file before replacing its contents so a new draft never leaves two plan files.
+            string? previous = this.FarmPlanFiles().SingleOrDefault();
+            if (previous != null && previous != path)
+                File.Move(previous, path);
+            return this.WriteImmediate(path, FarmPlanJson.Write(plan));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            this.monitor.Log($"Could not write the farm plan: {ex.Message}", LogLevel.Warn);
+            return false;
+        }
+    }
+
+    public void DiscardFarmPlans()
+    {
+        try
+        {
+            foreach (string path in this.FarmPlanFiles())
+                File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            this.monitor.Log($"Could not discard farm plans: {ex.Message}", LogLevel.Warn);
+            throw new ToolError(I18n.Get("planner.discard-failed"));
+        }
+    }
+
+    // ------------------------------------------------------------ lessons (pending until saved)
+
+    private string LessonsPath => Path.Combine(this.FarmFolder, "lessons.md");
+
+    /// <summary>The copilot's own lessons from earlier trouble, one per line.</summary>
+    public string Lessons => this.Read(this.LessonsPath);
+
+    public const int LessonLimit = 12;
+
+    private string LessonHistoryPath => Path.Combine(this.FarmFolder, "lessons", "history.json");
+
+    public void WriteLessons(string text) => this.pending[this.LessonsPath] = text.Trim() + "\n";
+
+    public void WriteLessons(string text, LessonWrite write)
+    {
+        this.WriteLessons(text);
+        LessonScorecard.Record(write, () => this.ReadJson<List<LessonWrite>>(this.LessonHistoryPath),
+            history => this.pending[this.LessonHistoryPath] = System.Text.Json.JsonSerializer.Serialize(history, DailyFacts.Json));
+    }
+
+    public string? LessonScore()
+    {
+        if (this.ReadJson<List<LessonWrite>>(this.LessonHistoryPath) is not { Count: > 0 } history)
+            return null;
+        var days = this.PriorSelfPlayDates().Select(date => new LessonDay(date,
+            this.ReadDayFacts(date) is { Committed: true, Control: { Hand: 0, Asked: 0 } },
+            this.ReadSelfPlayRecord(date) is { } record ? ReadTroubles(record) : new List<TroubleEntry>()));
+        return LessonScorecard.Seed(LessonScorecard.Score(history, days));
+    }
 
     public void DeleteActivity(string dateKey) => this.pending[this.ActivityPath(dateKey)] = null;
 
@@ -258,8 +481,9 @@ internal sealed class MemoryStore
     }
 
     /// <summary>The game saved: commit pending memory to disk.</summary>
-    public void Commit()
+    public bool Commit()
     {
+        bool succeeded = true;
         foreach (var (path, text) in this.pending)
         {
             try
@@ -275,12 +499,14 @@ internal sealed class MemoryStore
             }
             catch (Exception ex)
             {
+                succeeded = false;
                 this.monitor.Log($"Could not write memory file {path}: {ex.Message}", LogLevel.Warn);
             }
         }
         if (this.pending.Count > 0)
             this.monitor.Log($"Memory committed ({this.pending.Count} files) to {this.FarmFolder}.", LogLevel.Trace);
         this.pending.Clear();
+        return succeeded && this.WriteImmediate(Path.Combine(this.FarmFolder, ".committed"), DateKey() + "\n");
     }
 
     /// <summary>The day was discarded (quit without sleeping): drop pending memory.</summary>

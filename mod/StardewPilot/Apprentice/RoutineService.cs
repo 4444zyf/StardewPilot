@@ -10,7 +10,6 @@ using Newtonsoft.Json.Linq;
 using StardewModdingAPI;
 using StardewPilot.Apprentice.Model;
 using StardewPilot.Autopilot;
-using StardewPilot.Bridge;
 using StardewPilot.Guide;
 using StardewPilot.Memory;
 using StardewPilot.Tools;
@@ -38,6 +37,8 @@ internal sealed class RoutineService
     /// <summary>The last proposal end_lesson made, waiting for save_routine.</summary>
     private (string id, Proposal proposal)? proposal;
 
+    public LearnedRoutine? LearnedOffer { get; set; }
+
     /// <summary>Today's runs and how scheduled runs last ended. Loaded with the save, written at once.</summary>
     private RunRecord record = new();
 
@@ -55,7 +56,7 @@ internal sealed class RoutineService
         this.watcher = watcher;
     }
 
-    private bool SelfPlaying => this.selfPlay.Enabled || this.config().Autopilot.FullSelfPlay;
+    private bool SelfPlaying => this.selfPlay.Enabled || Confirm.IsFullSelfPlay(this.config());
 
     // ------------------------------------------------------------ file
 
@@ -255,6 +256,28 @@ internal sealed class RoutineService
         catch { return new(); }
     }
 
+    public LearnedRoutine? FindLearnedOffer()
+    {
+        var (saved, problem) = this.Load();
+        if (problem != null || saved.Count >= RoutineRules.MaxRoutines)
+            return null;
+        var days = this.memory.RecentRecordedJobs(LearnedRoutines.Lookback)
+            .Select(day => new LearnedDay(day.date, day.jobs.Select(ReadLearnedJob).ToArray()));
+        return LearnedRoutines.Find(days, saved);
+    }
+
+    private static LearnedJob? ReadLearnedJob(JToken token)
+    {
+        if (token is not JObject entry || entry["job"] is not JValue { Type: JTokenType.String, Value: string job }
+            || entry["outcome"] is not JValue { Type: JTokenType.String, Value: string outcome }
+            || !LearnedRoutines.IsLearnable(job, outcome) || entry["args"] is not JObject args)
+            return null;
+
+        var step = new RoutineStep { Job = job, Args = RoutineJson.ToPlain(args) };
+        var probe = new Routine { Name = "learned routine", Steps = new() { step } };
+        return Check(probe).Count == 0 ? new LearnedJob(step, outcome) : null;
+    }
+
     // ------------------------------------------------------------ tools
 
     public void Register(ToolRegistry registry)
@@ -294,13 +317,20 @@ internal sealed class RoutineService
                     ("count", Schema.Integer("The new count, for change 'count'."), false)), "Changes the player asked for. Default none."), false)),
             AsyncHandler = async args =>
             {
-                Task<JobResult>? job = null;
-                object? refused = await MainThread.Run(() => this.PrepareSave(args, out job));
+                object? refused = this.PrepareSave(args, out Task<JobResult>? job);
                 if (refused != null)
                     return refused;
                 JobResult result = await job!;
                 return result.ToJson();
             },
+        });
+        registry.Add(new ToolDef
+        {
+            Name = "save_learned_routine",
+            Description = "Save the routine offered in this morning's mailbox letter. Call only when the player says yes to that offer in chat. " +
+                "The game shows the steps and saves only after the player confirms in-game. Requires an attended game.",
+            ReadOnly = false,
+            AsyncHandler = async _ => (await this.PrepareLearnedSave()).ToJson(),
         });
         registry.Add(new ToolDef
         {
@@ -333,8 +363,7 @@ internal sealed class RoutineService
                 ("start", Schema.Enum("'offer' (default): shown with a key to start. 'self': starts by itself at 6am when the player leaves the farmer alone. Only when the player asked for 'by itself'.", "offer", "self"), false)),
             AsyncHandler = async args =>
             {
-                Task<JobResult>? job = null;
-                await MainThread.Run(() => this.PrepareSchedule(args, out job));
+                this.PrepareSchedule(args, out Task<JobResult>? job);
                 return (await job!).ToJson();
             },
         });
@@ -352,13 +381,13 @@ internal sealed class RoutineService
             Description =
                 "Run one of the player's routines (\"do my truffle run\") as one job: its steps one after another. The first step that fails, is only partly done, " +
                 "or that the player says no to ends the routine; the report says which steps ran. Buying, shipping and gifts in a routine always ask the player. " +
-                "Run a routine only when the player asks for it.",
+                "In self-play, use routines with no buying, shipping or gifts when they fit the plan. Outside self-play, run a routine only when the player asks for it.",
             ReadOnly = false,
             InputSchema = Schema.Object(("name", Schema.String("The routine's name."), true)),
             AsyncHandler = async args =>
             {
                 string name = args.Str("name") ?? "";
-                Task<JobResult> job = await MainThread.Run(() => this.runner.Start("run_routine", ctx => this.Run(ctx, name), args));
+                Task<JobResult> job = this.runner.Start("run_routine", ctx => this.Run(ctx, name), args);
                 return (await job).ToJson();
             },
         });
@@ -489,18 +518,54 @@ internal sealed class RoutineService
         if (!replaces && all.Count >= RoutineRules.MaxRoutines)
             throw new ToolError($"There are already {RoutineRules.MaxRoutines} routines. Ask the player which one to forget.");
 
+        job = this.StartSave(routine, replaces, learned: false);
+        return null;
+    }
+
+    private Task<JobResult> PrepareLearnedSave()
+    {
+        if (this.LearnedApprovalProblem() is { } problem)
+            throw new ToolError(problem);
+        Routine offered = this.LearnedOffer?.Routine ?? throw new ToolError("There is no learned routine offer from this morning's letter.");
+        var routine = new Routine { Name = offered.Name, Saved = MemoryStore.DateKey(), Steps = offered.Steps };
+        var (all, loadProblem) = this.Load();
+        if (loadProblem != null)
+            throw new ToolError(loadProblem);
+        if (LearnedSaveProblem(routine, all) is { } cannotSave)
+            throw new ToolError(cannotSave);
+        return this.StartSave(routine, replaces: false, learned: true);
+    }
+
+    private string? LearnedApprovalProblem() =>
+        LearnedRoutines.ApprovalProblem(this.config().IsUnattended, Game1.game1.IsActive);
+
+    private static string? LearnedSaveProblem(Routine routine, List<Routine> saved)
+    {
+        if (saved.Any(other => other.Name == routine.Name || LearnedRoutines.SameSteps(other, routine)))
+            return "The offered routine's name or steps are already saved.";
+        if (saved.Count >= RoutineRules.MaxRoutines)
+            return $"There are already {RoutineRules.MaxRoutines} routines. Ask the player which one to forget.";
+        if (Check(routine) is { Count: > 0 } problems)
+            return "The routine cannot be saved: " + string.Join(" ", problems);
+        return null;
+    }
+
+    private Task<JobResult> StartSave(Routine routine, bool replaces, bool learned)
+    {
+        string name = routine.Name;
         Names names = ApprenticeService.GameNames();
-        var words = steps.Select((s, i) => $"{i + 1}. {LessonSteps.Words(s, names)}").ToList();
+        var words = routine.Steps.Select((s, i) => $"{i + 1}. {LessonSteps.Words(s, names)}").ToList();
         string head = !replaces ? I18n.Get("routine.proposal", new { name })
             : routine.When != null ? I18n.Get("routine.proposal-replaces-kept", new { name, when = RoutineSchedule.Sentence(routine.When) })
             : I18n.Get("routine.proposal-replaces", new { name });
         ChatLog.Add(ChatSender.System, head + "\n" + string.Join("\n", words));
-        job = this.runner.Start("save_routine", ctx => this.AskAndSave(ctx, routine, words, replaces));
-        return null;
+        return this.runner.Start("save_routine", ctx => this.AskAndSave(ctx, routine, words, replaces, learned));
     }
 
-    private IEnumerable AskAndSave(JobContext ctx, Routine routine, List<string> words, bool replaces)
+    private IEnumerable AskAndSave(JobContext ctx, Routine routine, List<string> words, bool replaces, bool learned)
     {
+        if (learned && this.LearnedApprovalProblem() is { } unavailable)
+            throw JobContext.Fail(unavailable);
         ctx.AlwaysAsk = true;
         string list = string.Join("; ", words);
         if (list.Length > 300)
@@ -516,10 +581,15 @@ internal sealed class RoutineService
         var (all, problem) = this.Load();
         if (problem != null)
             throw JobContext.Fail(problem);
+        if (learned && (this.LearnedApprovalProblem() ?? LearnedSaveProblem(routine, all)) is { } cannotSave)
+            throw JobContext.Fail(cannotSave);
         all.RemoveAll(r => r.Name == routine.Name);
         all.Add(routine);
         this.Save(all);
-        this.proposal = null;
+        if (learned)
+            this.LearnedOffer = null;
+        else
+            this.proposal = null;
         ctx.Report["saved"] = routine.Name;
         ctx.Report["steps"] = words;
         ctx.Report["note"] = $"Saved at once (it does not wait for the night). The player can say \"do my {routine.Name}\".";
@@ -668,6 +738,7 @@ internal sealed class RoutineService
         Routine words0 = Fresh(r);
         var lines = new List<object>();
         ctx.Report["routine"] = r.Name;
+        bool selfPlayed = this.selfPlay.Enabled;
         this.Running = r.Name;
 
         // Any run counts for today, whoever started it: a scheduled routine is not offered again after "do my ..." in chat.
@@ -682,11 +753,13 @@ internal sealed class RoutineService
             string words = LessonSteps.Words(words0.Steps[i], names);
             if (this.SelfPlaying && RoutineRules.Asks.Contains(step.Job))
                 throw this.StopAt(ctx, r, i, words, I18n.Get("fail.step-self-play"), JobOutcome.Partial, names);
-            var build = ActionTools.Jobs[step.Job].Build(RoutineJson.ToJson(step.Args));
+            JObject args = RoutineJson.ToJson(step.Args);
+            var build = ActionTools.Jobs[step.Job].Build(args);
             ctx.Progress($"routine {r.Name}, step {i + 1} of {r.Steps.Count}: {words}");
             JobResult? result = null;
             // Kept only while the step runs: when the routine is stopped from outside, the report says where.
             ctx.Report["stoppedDuring"] = $"step {i + 1}: {words}";
+            this.runner.StartStep(step.Job, args);
             foreach (object? s in StepRunner.Run(ctx, step.Job, build, res => result = res))
                 yield return s;
             ctx.Report.Remove("stoppedDuring");
@@ -703,6 +776,8 @@ internal sealed class RoutineService
             if (result.Outcome != JobOutcome.Done)
                 throw this.StopAt(ctx, r, i, words, result.Summary, i == 0 ? JobOutcome.Failed : JobOutcome.Partial, names, ran: true);
         }
+        if (selfPlayed)
+            this.selfPlay.RoutineRuns.Add(new DayRoutineRun(r.Name, r.Steps.Count));
     }
 
     /// <summary>End the routine at a step: a later step would act on the wrong state (a failed fetch leaves nothing to load).</summary>

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if (( $# == 0 )); then
+  printf 'Usage: tk "where" "stand 40 12" ...\n' >&2
+  exit 2
+fi
+: "${NIGHT_TK_DIR:?TestKit requires a private command directory}"
+: "${NIGHT_REPLAY_ID:?TestKit requires a replay ID}"
+: "${NIGHT_SAVE_ID:?TestKit requires a save ID}"
+[[ "$NIGHT_TK_DIR" == /* && -d "$NIGHT_TK_DIR" && ! -L "$NIGHT_TK_DIR" ]]
+umask 077
+exec 9>>"$NIGHT_TK_DIR/tk.guard"
+flock 9
+for command in "$@"; do
+  if [[ -e "$NIGHT_TK_DIR/tk.cmd" ]]; then
+    printf 'TestKit has an unconsumed command in its private directory.\n' >&2
+    exit 1
+  fi
+  rm -f -- "$NIGHT_TK_DIR/tk.out"
+  pending="$(mktemp -- "$NIGHT_TK_DIR/tk.XXXXXX")"
+  printf '%s\n' "$NIGHT_REPLAY_ID" "$NIGHT_SAVE_ID" "$command" >"$pending"
+  mv -- "$pending" "$NIGHT_TK_DIR/tk.cmd"
+  for (( attempt=0; attempt<50; attempt++ )); do
+    if [[ ! -e "$NIGHT_TK_DIR/tk.cmd" && -s "$NIGHT_TK_DIR/tk.out" ]]; then
+      break
+    fi
+    sleep 0.2
+  done
+  if [[ -e "$NIGHT_TK_DIR/tk.cmd" || ! -s "$NIGHT_TK_DIR/tk.out" ]]; then
+    rm -f -- "$NIGHT_TK_DIR/tk.cmd"
+    printf 'TestKit did not answer within 10 seconds.\n' >&2
+    exit 1
+  fi
+  cat -- "$NIGHT_TK_DIR/tk.out"
+  printf '\n'
+  if ! head -c 3 "$NIGHT_TK_DIR/tk.out" | cmp -s - <(printf 'ok '); then
+    exit 1
+  fi
+done

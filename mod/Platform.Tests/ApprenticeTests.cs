@@ -171,7 +171,7 @@ internal static class ApprenticeTests
         {
             var ores = new Box { Index = 0, Map = "Farm", Stacks = { ("(O)378", -15, 30), ("(O)380", -15, 5) } };
             var minerals = new Box { Index = 1, Map = "FarmHouse", Stacks = { ("(O)80", -2, 1), ("(O)86", -2, 1), ("(O)378", -15, 2), ("(O)378", -15, 3), ("(O)176", -5, 1) } };
-            var fridge = new Box { Index = 2, Map = "FarmHouse", Stacks = { ("(O)176", -5, 12) } };
+            var fridge = new Box { Index = 2, Map = "FarmHouse", IsFridge = true, Stacks = { ("(O)176", -5, 12) } };
             var boxes = new List<Box> { ores, minerals, fridge };
             PackItem P(int slot, string id, int cat, bool tool = false) => new() { Slot = slot, Id = id, Category = cat, Stack = 5, IsTool = tool };
             var pack = new[]
@@ -196,6 +196,22 @@ internal static class ApprenticeTests
             Check(Where(17) == "0:same kind", Where(17));
             var maps = PutAwayPlan.ByMap(plan, "FarmHouse").Select(g => g.Key).ToList();
             Check(string.Join(",", maps) == "FarmHouse,Farm", string.Join(",", maps));
+        });
+        yield return ("put away: overflow uses chests and preserves established fridge sorting", () =>
+        {
+            var fridge = new Box { Index = 0, Map = "FarmHouse", IsFridge = true, Stacks = { ("(O)176", -5, 12) } };
+            var miniFridge = new Box { Index = 1, Map = "FarmHouse", IsFridge = true };
+            var chest = new Box { Index = 2, Map = "Farm" };
+            var boxes = new List<Box> { fridge, miniFridge, chest };
+            var diamond = new PackItem { Id = "(O)72", Category = -2 };
+            var egg = new PackItem { Id = "(O)176", Category = -5 };
+
+            Check(PutAwayPlan.Home(diamond, boxes).To == null, "diamond has no matching home");
+            Check(PutAwayPlan.OverflowBoxes(boxes).SequenceEqual(new[] { chest }), "only the chest can take overflow");
+            Check(boxes.Where(b => PutAwayPlan.CanStore(b, diamond.Id, diamond.Category)).SequenceEqual(new[] { chest }),
+                "an unmatched fridge does not count as room when checking whether to ship");
+            Check(PutAwayPlan.Home(egg, boxes).To == fridge, "eggs still go where they are already stored");
+            Check(PutAwayPlan.CanStore(fridge, egg.Id, egg.Category), "matching fridge counts as room");
         });
         yield return ("put away: the toolbar row stays unless included", () =>
         {

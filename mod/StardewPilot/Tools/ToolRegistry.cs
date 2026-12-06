@@ -6,6 +6,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using StardewModdingAPI;
 using StardewPilot.Bridge;
+using StardewPilot.Memory;
 
 namespace StardewPilot.Tools;
 
@@ -25,7 +26,7 @@ internal sealed class ToolDef
     /// <summary>Runs on the game's main thread. Return any JSON-serializable value.</summary>
     public Func<JObject, object?>? Handler { get; init; }
 
-    /// <summary>For long actions: runs off the main thread and may await main-thread work itself.</summary>
+    /// <summary>For long actions: starts on the main thread and may await completion.</summary>
     public Func<JObject, Task<object?>>? AsyncHandler { get; init; }
 }
 
@@ -68,6 +69,14 @@ internal sealed class ToolRegistry
     {
         string name = parameters?.Value<string>("name") ?? "";
         JObject args = parameters?["arguments"] as JObject ?? new JObject();
+        string? date = parameters?.Value<string>("date");
+        long? deadline = null;
+        if (parameters?["deadlineUnixMs"] is { } deadlineValue)
+        {
+            if (deadlineValue.Type != JTokenType.Integer || !long.TryParse(deadlineValue.ToString(), out long milliseconds))
+                return Result("deadlineUnixMs must be an integer Unix timestamp in milliseconds.", isError: true);
+            deadline = milliseconds;
+        }
         if (!this.tools.TryGetValue(name, out ToolDef? tool))
             return Result($"Unknown tool '{name}'.", isError: true);
         if (MissingArguments(tool, args) is { Count: > 0 } missing)
@@ -76,25 +85,34 @@ internal sealed class ToolRegistry
         try
         {
             object? value;
+            void CheckSave()
+            {
+                if (tool.NeedsSave && !Context.IsWorldReady)
+                    throw new ToolError("No save is loaded. Ask the player to load a save first.");
+                if (!tool.ReadOnly && date != null && Context.IsWorldReady && date != MemoryStore.DateKey())
+                    throw new ToolError(I18n.Get("stop.day-over"));
+            }
             if (tool.AsyncHandler != null)
             {
-                if (tool.NeedsSave && !await MainThread.Run(() => Context.IsWorldReady))
-                    return Result("No save is loaded. Ask the player to load a save first.", isError: true);
-                value = await tool.AsyncHandler(args);
+                var operation = await MainThread.Run(() =>
+                {
+                    CheckSave();
+                    return tool.AsyncHandler(args);
+                }, deadline);
+                value = await operation;
             }
             else
             {
                 value = await MainThread.Run(() =>
                 {
-                    if (tool.NeedsSave && !Context.IsWorldReady)
-                        throw new ToolError("No save is loaded. Ask the player to load a save first.");
+                    CheckSave();
                     return tool.Handler!(args);
-                });
+                }, deadline);
             }
             string text = value as string ?? JsonConvert.SerializeObject(value, JsonSettings);
             return Result(text, isError: false);
         }
-        catch (ToolError ex)
+        catch (Exception ex) when (ex is ToolError or QueuedToolExpiredException)
         {
             return Result(ex.Message, isError: true);
         }

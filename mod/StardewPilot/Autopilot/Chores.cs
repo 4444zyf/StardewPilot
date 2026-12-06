@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Xna.Framework;
 using StardewPilot.Tools;
+using StardewPilot.Farmhands;
 using StardewValley;
 using StardewValley.Buildings;
 using StardewValley.Characters;
@@ -19,9 +20,10 @@ namespace StardewPilot.Autopilot;
 /// </summary>
 internal sealed class Chores
 {
-    private readonly Func<ModConfig> config;
+    private readonly Macros macros;
+    private ModConfig Config => this.macros.Config;
 
-    public Chores(Func<ModConfig> config) => this.config = config;
+    public Chores(Macros macros) => this.macros = macros;
 
     // ---------------------------------------------------------------- animals
 
@@ -112,9 +114,67 @@ internal sealed class Chores
 
         ctx.Report["petted"] = report.Petted;
         ctx.Report["collected"] = report.Collected.GroupBy(n => n).Select(g => $"{g.Key} x{g.Count()}").ToList();
+        ctx.ReportSummary = I18n.Get("job.tended-animals", new { petted = report.Petted, collected = report.Collected.Count, hay = report.HayPutOut });
         if (report.HayPutOut > 0)
             ctx.Report["hayPutOut"] = report.HayPutOut;
         ctx.Problems.AddRange(report.Problems.Distinct());
+        foreach (object? step in StoreHayInSilo(ctx, farm))
+            yield return step;
+    }
+
+    private static IEnumerable StoreHayInSilo(JobContext ctx, Farm farm)
+    {
+        if (farm.piecesOfHay.Value >= farm.GetHayCapacity() || !Game1.player.Items.Any(i => i?.QualifiedItemId == AnimalTools.HayId))
+            yield break;
+
+        var tiles = new List<Point>();
+        foreach (Building building in farm.buildings.Where(b => !b.isUnderConstruction()))
+        {
+            var data = building.GetData();
+            for (int x = 0; x < building.tilesWide.Value; x++)
+                for (int y = 0; y < building.tilesHigh.Value; y++)
+                    if (data?.GetActionAtTile(x, y) == "BuildingSilo")
+                        tiles.Add(new Point(building.tileX.Value + x, building.tileY.Value + y));
+        }
+        if (tiles.Count == 0)
+            yield break;
+        foreach (object? step in Navigation.WalkTo(ctx, farm.NameOrUniqueName, null))
+            yield return step;
+        foreach (Point tile in tiles.OrderBy(t => Vector2.DistanceSquared(t.ToVector2(), Game1.player.Tile)))
+        {
+            bool claimed = false;
+            foreach (object? step in ctx.ClaimTile(farm, tile, "farmhand.targets-silos", ok => claimed = ok))
+                yield return step;
+            if (!claimed)
+                continue;
+            bool reached = true;
+            foreach (object? step in Macros.Attempt(Navigation.WalkWithinMap(ctx, farm, tile, adjacent: true), _ => reached = false))
+                yield return step;
+            if (!reached)
+                continue;
+
+            int stored = 0;
+            foreach (Item hay in Game1.player.Items.Where(i => i?.QualifiedItemId == AnimalTools.HayId).ToList())
+            {
+                if (farm.piecesOfHay.Value >= farm.GetHayCapacity())
+                    break;
+                Game1.player.CurrentToolIndex = Game1.player.Items.IndexOf(hay);
+                int before = farm.piecesOfHay.Value;
+                ctx.ExpectingMenu = true;
+                Actions.Interact(tile);
+                stored += farm.piecesOfHay.Value - before;
+                ctx.Report["hayStored"] = stored;
+                yield return new WaitTicks(4);
+                Actions.CloseDialogue();
+                ctx.ExpectingMenu = false;
+            }
+            if (stored > 0)
+            {
+                ctx.Progress(I18n.Get("animals.hay-stored", new { count = stored }));
+                yield break;
+            }
+        }
+        ctx.Problems.Add(I18n.Get("fail.silo-unreachable"));
     }
 
     private sealed class TendReport
@@ -137,8 +197,14 @@ internal sealed class Chores
             report.Problems.Add("Stopped petting at 7pm: the animals are going to sleep.");
             yield break;
         }
+        GameLocation loc = Game1.currentLocation;
         bool reached = false;
-        foreach (object? s in ApproachAnimal(ctx, animal, ok => reached = ok))
+        bool claimed = false;
+        foreach (object? step in ctx.Claim(WorkTarget.Animal(animal.myID.Value), "farmhand.targets-animals", ok => claimed = ok))
+            yield return step;
+        if (!claimed)
+            yield break;
+        foreach (object? s in ApproachAnimal(ctx, loc, animal, ok => reached = ok))
             yield return s;
         if (!reached)
         {
@@ -182,8 +248,16 @@ internal sealed class Chores
             Item made = ItemRegistry.Create("(O)" + produce, animal.hasEatenAnimalCracker.Value ? 2 : 1, animal.produceQuality.Value);
             if (!Game1.player.couldInventoryAcceptThisItem(made))
             {
-                report.Problems.Add("The backpack is full.");
-                yield break;
+                foreach (object? step in this.macros.MakeRoom(ctx))
+                    yield return step;
+                if (animal.currentProduce.Value != produce)
+                    yield break;
+                if (!Game1.player.couldInventoryAcceptThisItem(made))
+                {
+                    ctx.StopForFullBackpack();
+                    report.Problems.Add(I18n.Get("fail.gather-backpack-full"));
+                    yield break;
+                }
             }
             string name = ItemRegistry.GetDataOrErrorItem(produce).DisplayName;
             // The tool reaches the tile in front of the farmer; a wandering or wide animal can be missed, so try a few times.
@@ -191,13 +265,13 @@ internal sealed class Chores
             {
                 // The tool looks for the animal's harvest area, which is not where its body box is (FarmAnimal.GetHarvestBoundingBox).
                 bool near = false;
-                foreach (object? s in ApproachAnimal(ctx, animal, ok => near = ok, forTool: true))
+                foreach (object? s in ApproachAnimal(ctx, loc, animal, ok => near = ok, forTool: true))
                     yield return s;
                 if (!near)
                     break;
                 animal.Halt();
                 animal.pauseTimer = Math.Max(animal.pauseTimer, 2000);
-                foreach (object? s in Actions.UseTool(ctx, this.config(), tool, HarvestTile(animal)))
+                foreach (object? s in Actions.UseTool(ctx, this.Config, tool, HarvestTile(animal)))
                     yield return s;
                 foreach (object? s in Actions.Settle(ctx))
                     yield return s;
@@ -217,6 +291,11 @@ internal sealed class Chores
     private IEnumerable PetPet(JobContext ctx, Pet pet, TendReport report)
     {
         GameLocation where = pet.currentLocation;
+        bool claimed = false;
+        foreach (object? step in ctx.Claim(WorkTarget.Pet(pet.petId.Value.ToString("D")), "farmhand.targets-animals", ok => claimed = ok))
+            yield return step;
+        if (!claimed)
+            yield break;
         if (Game1.currentLocation != where)
         {
             foreach (object? s in Navigation.WalkTo(ctx, where.NameOrUniqueName, null))
@@ -226,12 +305,12 @@ internal sealed class Chores
         {
             pet.Halt();
             bool walked = true;
-            IEnumerator walk = Navigation.WalkWithinMap(ctx, pet.TilePoint, adjacent: true).GetEnumerator();
+            IEnumerator walk = Navigation.WalkWithinMap(ctx, where, pet.TilePoint, adjacent: true).GetEnumerator();
             while (true)
             {
                 bool more;
                 try { more = walk.MoveNext(); }
-                catch (JobStop) { walked = false; break; }
+                catch (JobStop stop) when (!stop.UnexpectedWarp) { walked = false; break; }
                 if (!more) break;
                 yield return walk.Current;
             }
@@ -273,7 +352,7 @@ internal sealed class Chores
     }
 
     /// <summary>Walk next to an animal. Animals wander, so stop it and try again a few times.</summary>
-    private static IEnumerable ApproachAnimal(JobContext ctx, FarmAnimal animal, Action<bool> done, bool forTool = false)
+    private static IEnumerable ApproachAnimal(JobContext ctx, GameLocation loc, FarmAnimal animal, Action<bool> done, bool forTool = false)
     {
         for (int attempt = 0; attempt < 4; attempt++)
         {
@@ -281,12 +360,12 @@ internal sealed class Chores
             animal.pauseTimer = Math.Max(animal.pauseTimer, 4000); // the game pauses animals the same way when you interact
             Point target = forTool ? HarvestTile(animal) : BodyTile(animal);
             bool walked = true;
-            IEnumerator walk = Navigation.WalkWithinMap(ctx, target, adjacent: true).GetEnumerator();
+            IEnumerator walk = Navigation.WalkWithinMap(ctx, loc, target, adjacent: true).GetEnumerator();
             while (true)
             {
                 bool more;
                 try { more = walk.MoveNext(); }
-                catch (JobStop) { walked = false; break; }
+                catch (JobStop stop) when (!stop.UnexpectedWarp) { walked = false; break; }
                 if (!more) break;
                 yield return walk.Current;
             }
@@ -304,32 +383,51 @@ internal sealed class Chores
     private IEnumerable PickUpFloorProduce(JobContext ctx, AnimalHouse house, TendReport report)
     {
         var gaveUp = new HashSet<Vector2>();
+        var unclaimed = new HashSet<Vector2>();
         while (true)
         {
             var next = house.objects.Pairs
-                .Where(p => p.Value.IsSpawnedObject && p.Value.QualifiedItemId != AnimalTools.HayId && !gaveUp.Contains(p.Key))
+                .Where(p => p.Value.IsSpawnedObject && p.Value.QualifiedItemId != AnimalTools.HayId && !gaveUp.Contains(p.Key) && !unclaimed.Contains(p.Key))
                 .OrderBy(p => Vector2.Distance(p.Key, Game1.player.Tile))
                 .Select(p => (KeyValuePair<Vector2, SObject>?)p)
                 .FirstOrDefault();
             if (next is not { } pair)
                 yield break;
+            bool claimed = false;
+            foreach (object? step in ctx.ClaimTile(house, pair.Key, "farmhand.targets-produce", ok => claimed = ok))
+                yield return step;
+            if (!claimed)
+            {
+                unclaimed.Add(pair.Key);
+                continue;
+            }
             if (!Game1.player.couldInventoryAcceptThisItem(pair.Value))
             {
-                report.Problems.Add("The backpack is full.");
-                yield break;
+                foreach (object? step in this.macros.MakeRoom(ctx))
+                    yield return step;
+                if (!house.objects.TryGetValue(pair.Key, out var remaining) || remaining != pair.Value)
+                    continue;
+                if (!Game1.player.couldInventoryAcceptThisItem(pair.Value))
+                {
+                    ctx.StopForFullBackpack();
+                    report.Problems.Add(I18n.Get("fail.gather-backpack-full"));
+                    yield break;
+                }
             }
             Point tile = new((int)pair.Key.X, (int)pair.Key.Y);
             bool walked = true;
-            IEnumerator walk = Navigation.WalkWithinMap(ctx, tile, adjacent: true).GetEnumerator();
+            IEnumerator walk = Navigation.WalkWithinMap(ctx, house, tile, adjacent: true).GetEnumerator();
             while (true)
             {
                 bool more;
                 try { more = walk.MoveNext(); }
-                catch (JobStop) { walked = false; break; }
+                catch (JobStop stop) when (!stop.UnexpectedWarp) { walked = false; break; }
                 if (!more) break;
                 yield return walk.Current;
             }
             string name = pair.Value.DisplayName;
+            if (!house.objects.TryGetValue(pair.Key, out var stillThere) || stillThere != pair.Value)
+                continue;
             if (walked)
             {
                 Actions.SelectSafeHand();
@@ -351,17 +449,32 @@ internal sealed class Chores
     {
         foreach (var pair in house.objects.Pairs.Where(p => p.Value.QualifiedItemId == AnimalTools.AutoGrabberId && p.Value.heldObject.Value is Chest c && c.Items.Any(i => i != null)).ToList())
         {
+            bool claimed = false;
+            foreach (object? step in ctx.ClaimTile(house, pair.Key, "farmhand.targets-grabbers", ok => claimed = ok))
+                yield return step;
+            if (!claimed)
+                continue;
             Point tile = new((int)pair.Key.X, (int)pair.Key.Y);
-            foreach (object? s in Navigation.WalkWithinMap(ctx, tile, adjacent: true))
+            foreach (object? s in Navigation.WalkWithinMap(ctx, house, tile, adjacent: true))
                 yield return s;
             Actions.Face(tile);
-            var box = (Chest)pair.Value.heldObject.Value;
+            if (!house.objects.TryGetValue(pair.Key, out var current) || current != pair.Value
+                || current.heldObject.Value is not Chest box)
+                continue;
             foreach (Item item in box.Items.Where(i => i != null).ToList())
             {
                 if (!Game1.player.couldInventoryAcceptThisItem(item))
                 {
-                    report.Problems.Add("The backpack is full.");
-                    break;
+                    foreach (object? step in this.macros.MakeRoom(ctx))
+                        yield return step;
+                    if (!box.Items.Contains(item))
+                        continue;
+                    if (!Game1.player.couldInventoryAcceptThisItem(item))
+                    {
+                        ctx.StopForFullBackpack();
+                        report.Problems.Add(I18n.Get("fail.gather-backpack-full"));
+                        break;
+                    }
                 }
                 // Count first: adding to an existing stack merges this one into it.
                 string name = item.DisplayName;
@@ -399,10 +512,19 @@ internal sealed class Chores
             else if (house.objects.Pairs.FirstOrDefault(p => p.Value.QualifiedItemId == AnimalTools.HopperId) is { Value: not null } hopper)
             {
                 Point at = new((int)hopper.Key.X, (int)hopper.Key.Y);
-                foreach (object? s in Navigation.WalkWithinMap(ctx, at, adjacent: true))
-                    yield return s;
+                bool atHopper = false;
+                bool claimed = false;
+                foreach (object? step in ctx.ClaimTile(house, at, "farmhand.targets-hoppers", ok => claimed = ok))
+                    yield return step;
+                if (claimed)
+                {
+                    foreach (object? s in Navigation.WalkWithinReach(ctx, house, at, r => atHopper = r))
+                        yield return s;
+                    if (!atHopper)
+                        report.Problems.Add($"The hay hopper at ({at.X},{at.Y}) cannot be reached.");
+                }
                 Actions.SelectSafeHand(); // the hopper only gives hay to an empty hand
-                if (Game1.player.ActiveObject == null)
+                if (atHopper && Game1.player.ActiveObject == null)
                 {
                     Actions.Interact(at);
                     foreach (object? s in Actions.Settle(ctx))
@@ -419,8 +541,22 @@ internal sealed class Chores
         {
             if (Held() == 0 || house.numberOfObjectsWithName("Hay") >= house.animalsThatLiveHere.Count)
                 break;
-            foreach (object? s in Navigation.WalkWithinMap(ctx, trough, adjacent: true))
+            bool claimed = false;
+            foreach (object? step in ctx.ClaimTile(house, trough, "farmhand.targets-troughs", ok => claimed = ok))
+                yield return step;
+            if (!claimed)
+                continue;
+            bool reached = false;
+            foreach (object? s in Navigation.WalkWithinReach(ctx, house, trough, r => reached = r))
                 yield return s;
+            if (!reached)
+            {
+                // One trough out of reach (behind a grabber or a machine) is not a reason to leave the rest empty.
+                report.Problems.Add($"The trough at ({trough.X},{trough.Y}) cannot be reached.");
+                continue;
+            }
+            if (house.objects.ContainsKey(trough.ToVector2()) || house.numberOfObjectsWithName("Hay") >= house.animalsThatLiveHere.Count)
+                continue;
             Actions.Select(i => i.QualifiedItemId == AnimalTools.HayId);
             Actions.Interact(trough); // AnimalHouse.checkAction puts the held hay on a Trough tile
             yield return new WaitTicks(6);
@@ -456,15 +592,17 @@ internal sealed class Chores
             Item? held = Game1.player.Items.FirstOrDefault(i => i?.QualifiedItemId == refillQid);
             if (held == null)
                 throw JobContext.Fail(I18n.Get("fail.not-in-backpack", new { item = ItemRegistry.GetDataOrErrorItem(refillQid).DisplayName }));
-            if (RefillProblem(sample, held) is { } why)
+            // Probing a busy machine temporarily clears its output. Use a copy before we own any claims.
+            if (RefillProblem((SObject)sample.getOne(), held) is { } why)
                 throw JobContext.Fail(why);
         }
 
         var collected = new List<string>();
         var skipped = new HashSet<Vector2>();
+        var unclaimed = new HashSet<Vector2>();
         while (true)
         {
-            var ready = loc.objects.Pairs.Where(p => IsMachine(p.Value) && Kind(p.Value) && p.Value.readyForHarvest.Value && p.Value.heldObject.Value != null && !skipped.Contains(p.Key)).Select(p => p.Key).ToList();
+            var ready = loc.objects.Pairs.Where(p => IsMachine(p.Value) && Kind(p.Value) && p.Value.readyForHarvest.Value && p.Value.heldObject.Value != null && !skipped.Contains(p.Key) && !unclaimed.Contains(p.Key)).Select(p => p.Key).ToList();
             if (ready.Count == 0)
                 break;
             if (collected.Count == 0)
@@ -473,17 +611,30 @@ internal sealed class Chores
                     yield return s;
             }
             Vector2 tile = ready.OrderBy(t => Vector2.Distance(t, Game1.player.Tile)).First();
-            SObject machine = loc.objects[tile];
-            Item output = machine.heldObject.Value;
+            bool claimed = false;
+            foreach (object? step in ctx.ClaimTile(loc, tile, "farmhand.targets-machines", ok => claimed = ok))
+                yield return step;
+            if (!claimed)
+            {
+                unclaimed.Add(tile);
+                continue;
+            }
+            if (!loc.objects.TryGetValue(tile, out var machine) || !IsMachine(machine) || !Kind(machine))
+                continue;
+            if (!machine.readyForHarvest.Value || machine.heldObject.Value is not { } output)
+                continue;
             if (!Game1.player.couldInventoryAcceptThisItem(output))
             {
                 ctx.Problems.Add("The backpack is full.");
                 break;
             }
             Point at = new((int)tile.X, (int)tile.Y);
-            foreach (object? s in Navigation.WalkWithinMap(ctx, at, adjacent: true))
+            foreach (object? s in Navigation.WalkWithinMap(ctx, loc, at, adjacent: true))
                 yield return s;
-            string name = $"{output.DisplayName}";
+            if (!loc.objects.TryGetValue(tile, out var remaining) || remaining != machine
+                || !machine.readyForHarvest.Value || machine.heldObject.Value != output)
+                continue;
+            string name = output.DisplayName;
             Actions.SelectSafeHand(); // an empty hand takes the output; a held item could be put in instead
             Actions.Interact(at);
             foreach (object? s in Actions.Settle(ctx))
@@ -501,17 +652,31 @@ internal sealed class Chores
             ctx.Problems.Add($"{skipped.Count} machines could not be emptied.");
 
         if (refillQid == null)
+        {
+            ctx.ReportSummary = I18n.Get("job.collected", new { count = collected.Count });
             yield break;
+        }
 
         int filled = 0;
         while (true)
         {
             Item? held = Game1.player.Items.FirstOrDefault(i => i?.QualifiedItemId == refillQid);
-            var empty = loc.objects.Pairs.Where(p => IsMachine(p.Value) && Kind(p.Value) && p.Value.heldObject.Value == null && !p.Value.readyForHarvest.Value && !skipped.Contains(p.Key)).Select(p => p.Key).ToList();
+            var empty = loc.objects.Pairs.Where(p => IsMachine(p.Value) && Kind(p.Value) && p.Value.heldObject.Value == null && !p.Value.readyForHarvest.Value && !skipped.Contains(p.Key) && !unclaimed.Contains(p.Key)).Select(p => p.Key).ToList();
             if (held == null || empty.Count == 0)
                 break;
             Vector2 tile = empty.OrderBy(t => Vector2.Distance(t, Game1.player.Tile)).First();
-            SObject machine = loc.objects[tile];
+            bool claimed = false;
+            foreach (object? step in ctx.ClaimTile(loc, tile, "farmhand.targets-machines", ok => claimed = ok))
+                yield return step;
+            if (!claimed)
+            {
+                unclaimed.Add(tile);
+                continue;
+            }
+            if (!loc.objects.TryGetValue(tile, out var machine) || !IsMachine(machine) || !Kind(machine))
+                continue;
+            if (machine.heldObject.Value != null || machine.readyForHarvest.Value)
+                continue;
             if (RefillProblem(machine, held) is { } why)
             {
                 ctx.Problems.Add(why);
@@ -523,8 +688,16 @@ internal sealed class Chores
                     yield return s;
             }
             Point at = new((int)tile.X, (int)tile.Y);
-            foreach (object? s in Navigation.WalkWithinMap(ctx, at, adjacent: true))
+            foreach (object? s in Navigation.WalkWithinMap(ctx, loc, at, adjacent: true))
                 yield return s;
+            if (!loc.objects.TryGetValue(tile, out var remaining) || remaining != machine
+                || machine.heldObject.Value != null || machine.readyForHarvest.Value)
+                continue;
+            HolidayChecks.RequireUnprotected(this.Config, held.QualifiedItemId, "Machine");
+            if (HolidayChecks.Active(this.Config) != null && machine.GetMachineData()?.AdditionalConsumedItems is { } extras)
+                foreach (var extra in extras)
+                    if (ItemRegistry.QualifyItemId(extra.ItemId) is { } extraId)
+                        HolidayChecks.RequireUnprotected(this.Config, extraId, "Machine");
             Actions.Select(i => i == held);
             Actions.Interact(at); // the game's drop-in, as when a player clicks the machine holding the item
             foreach (object? s in Actions.Settle(ctx))
@@ -541,6 +714,7 @@ internal sealed class Chores
         }
         Actions.SelectSafeHand();
         ctx.Report["refilled"] = filled;
+        ctx.ReportSummary = I18n.Get("job.tended-machines", new { collected = collected.Count, filled });
         if (filled == 0 && ctx.Problems.Count == 0)
             ctx.Problems.Add($"No empty {kindName} was refilled.");
     }

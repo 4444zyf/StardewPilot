@@ -13,9 +13,39 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../StardewPilot/Farmhands/FarmhandRules.cs" Link="Farmhands/FarmhandRules.cs" />
+    <Compile Include="../StardewPilot/Farmhands/GuestProcess.cs" Link="Farmhands/GuestProcess.cs" />
+    <Compile Include="../StardewPilot/Planner/PlannerRules.cs" Link="Planner/PlannerRules.cs" />
+    <Compile Include="../StardewPilot/Planner/FarmPlan.cs" Link="Planner/FarmPlan.cs" />
+    <Compile Include="../StardewPilot/Planner/FarmPlanJson.cs" Link="Planner/FarmPlanJson.cs" />
+    <Compile Include="../StardewPilot/Autopilot/ConfirmStanding.cs" Link="Autopilot/ConfirmStanding.cs" />
+    <Compile Include="../StardewPilot/ModConfig.cs" Link="ModConfig.cs" />
+    <Compile Include="../StardewPilot/Autopilot/Permission.cs" Link="Autopilot/Permission.cs" />
     <Compile Include="../StardewPilot/Platform/*.cs" Link="Platform/%(Filename)%(Extension)" />
+    <Compile Include="../StardewPilot/Bridge/MainThread.cs" Link="Bridge/MainThread.cs" />
     <Compile Include="../StardewPilot/Apprentice/Model/*.cs" Link="Apprentice/%(Filename)%(Extension)" />
+    <Compile Include="../StardewPilot/Autopilot/TilePath.cs" Link="Autopilot/TilePath.cs" />
+    <Compile Include="../StardewPilot/Autopilot/ShopCounter.cs" Link="Autopilot/ShopCounter.cs" />
+    <Compile Include="../StardewPilot/Autopilot/BedtimeRules.cs" Link="Autopilot/BedtimeRules.cs" />
     <Compile Include="../StardewPilot/I18n.cs" Link="I18n.cs" />
+    <Compile Include="../StardewPilot/Memory/Trouble.cs" Link="Memory/Trouble.cs" />
+    <Compile Include="../StardewPilot/Memory/DayRecordRules.cs" Link="Memory/DayRecordRules.cs" />
+    <Compile Include="../StardewPilot/Memory/CampaignRules.cs" Link="Memory/CampaignRules.cs" />
+    <Compile Include="../StardewPilot/Memory/DailyFacts.cs" Link="Memory/DailyFacts.cs" />
+    <Compile Include="../StardewPilot/Memory/ForecastRules.cs" Link="Memory/ForecastRules.cs" />
+    <Compile Include="../StardewPilot/Memory/LessonScorecard.cs" Link="Memory/LessonScorecard.cs" />
+    <Compile Include="../StardewPilot/Memory/HolidayRules.cs" Link="Memory/HolidayRules.cs" />
+    <Compile Include="../StardewPilot/Memory/HolidayContractText.cs" Link="Memory/HolidayContractText.cs" />
+    <Compile Include="../StardewPilot/Memory/FarmFilmRules.cs" Link="Memory/FarmFilmRules.cs" />
+    <Compile Include="../StardewPilot/Memory/WhatIfQuestion.cs" Link="Memory/WhatIfQuestion.cs" />
+    <Compile Include="../StardewPilot/Memory/WhatIfRules.cs" Link="Memory/WhatIfRules.cs" />
+    <Compile Include="../StardewPilot/Memory/TodaysFindsRules.cs" Link="Memory/TodaysFindsRules.cs" />
+    <Compile Include="../StardewPilot/Memory/OtherYouRules.cs" Link="Memory/OtherYouRules.cs" />
+    <Compile Include="../StardewPilot/Memory/HandoffMailRules.cs" Link="Memory/HandoffMailRules.cs" />
+    <Compile Include="../StardewPilot/Memory/MorningSnapshots.cs" Link="Memory/MorningSnapshots.cs" />
+    <Compile Include="../StardewPilot/Memory/LearnedRoutines.cs" Link="Memory/LearnedRoutines.cs" />
+    <Compile Include="../StardewPilot/Memory/JobEntries.cs" Link="Memory/JobEntries.cs" />
+    <Compile Include="../StardewPilot/Memory/SelfPlayTimeline.cs" Link="Memory/SelfPlayTimeline.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../StardewPilot/i18n/*.json" Link="i18n/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

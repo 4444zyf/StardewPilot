@@ -4,6 +4,7 @@ using System.Linq;
 using Microsoft.Xna.Framework;
 using StardewValley;
 using StardewValley.Menus;
+using StardewValley.TerrainFeatures;
 using StardewValley.Tools;
 using SObject = StardewValley.Object;
 
@@ -62,8 +63,10 @@ internal static class Actions
         Math.Max(config.Autopilot.MinEnergy, Game1.player.MaxStamina * 0.05f);
 
     /// <summary>Use a tool on a neighbouring tile, with the game's normal animation, energy and time cost.</summary>
-    public static IEnumerable UseTool(JobContext ctx, ModConfig config, Tool tool, Point tile)
+    public static IEnumerable UseTool(JobContext ctx, ModConfig config, Tool tool, Point tile, bool singleTile = false)
     {
+        GameLocation loc = Game1.currentLocation;
+        Navigation.RequireMap(loc);
         Farmer p = Game1.player;
         if (p.Stamina <= EnergyReserve(config) && tool is not MeleeWeapon)
             throw JobContext.Partial($"Stopped to keep energy in reserve (energy {(int)p.Stamina}/{p.MaxStamina}). Eat something or rest.");
@@ -79,7 +82,17 @@ internal static class Actions
         // Wait until the farmer is free to act (previous animation finished).
         ctx.Log($"tool {tool.Name} wait-ready (using={p.UsingTool} canMove={p.CanMove})");
         for (int i = 0; i < 120 && (p.UsingTool || !p.CanMove); i++)
+        {
             yield return null;
+            Navigation.RequireMap(loc);
+        }
+        if (singleTile)
+        {
+            if (!p.CanMove || p.UsingTool || Math.Abs(p.TilePoint.X - tile.X) + Math.Abs(p.TilePoint.Y - tile.Y) != 1)
+                throw JobContext.Fail(I18n.Get("planner.tool-reach", new { x = tile.X, y = tile.Y }));
+            // The normal click resets charge before swinging. A charged hoe would hit unlisted tiles.
+            p.toolPower.Value = 0;
+        }
         ctx.Log($"tool {tool.Name} begin");
 
         if (tool is MeleeWeapon weapon)
@@ -92,10 +105,12 @@ internal static class Actions
             p.BeginUsingTool();
         }
         yield return new WaitTicks(2);
+        Navigation.RequireMap(loc);
         for (int i = 0; i < 180 && p.UsingTool; i++)
         {
             ctx.Touch();
             yield return null;
+            Navigation.RequireMap(loc);
         }
         // The game frees the farmer when the player lets go of the tool button. Nobody holds it here,
         // so do the same release step it does (Game1 update: useToolButtonReleased).
@@ -123,6 +138,55 @@ internal static class Actions
             return false;
         Face(tile);
         return Utility.tryToPlaceItem(Game1.currentLocation, obj, tile.X * 64 + 32, tile.Y * 64 + 32);
+    }
+
+    /// <summary>Try placing an object or flooring from the backpack. Returns a failure reason, or null if verified.</summary>
+    public static string? PlaceVerified(string itemId, Point tile, bool verifyTile = true)
+    {
+        Farmer farmer = Game1.player;
+        GameLocation location = Game1.currentLocation;
+        Vector2 key = tile.ToVector2();
+        if (!location.isTileOnMap(tile))
+            return I18n.Get("planner.tile-off-map");
+
+        var details = new { item = ItemRegistry.GetDataOrErrorItem(itemId).DisplayName, x = tile.X, y = tile.Y };
+        if (verifyTile && location.objects.ContainsKey(key))
+            return I18n.Get("planner.place-occupied", details);
+
+        int previous = farmer.CurrentToolIndex;
+        if (!Select(item => item is SObject && item.QualifiedItemId == itemId))
+            return I18n.Get("planner.place-missing", details);
+        try
+        {
+            if (farmer.ActiveObject is not { } obj || obj != farmer.Items[farmer.CurrentToolIndex])
+                return I18n.Get("planner.place-busy");
+            bool isFlooring = obj.IsFloorPathItem();
+            if (verifyTile && !isFlooring && !obj.IsSprinkler())
+                return I18n.Get("planner.place-failed", details);
+            if (verifyTile && location.terrainFeatures.TryGetValue(key, out var existing)
+                && (isFlooring || existing is not HoeDirt { crop: null }))
+                return I18n.Get("planner.place-occupied", details);
+
+            int count = obj.Stack;
+            int slot = farmer.CurrentToolIndex;
+            PlaceHeld(tile);
+            // The game consumes the held item when placement succeeds. Some placeables produce terrain, not objects.
+            bool placed = verifyTile ? HasPlacedItem(location, itemId, tile)
+                : farmer.Items[slot] != obj || obj.Stack < count;
+            return placed ? null : I18n.Get("planner.place-failed", details);
+        }
+        finally
+        {
+            farmer.CurrentToolIndex = previous;
+        }
+    }
+
+    public static bool HasPlacedItem(GameLocation location, string itemId, Point tile)
+    {
+        Vector2 key = tile.ToVector2();
+        if (ItemRegistry.GetData(itemId) is { ItemType.Identifier: "(O)", ItemId: var id } && Flooring.GetFloorPathItemLookup().TryGetValue(id, out string? floorId))
+            return location.terrainFeatures.TryGetValue(key, out var terrain) && terrain is Flooring floor && floor.whichFloor.Value == floorId;
+        return location.objects.TryGetValue(key, out var placed) && placed.QualifiedItemId == itemId;
     }
 
     /// <summary>Whether the farmer is in the middle of an animation (using a tool, holding up an item, frozen).</summary>

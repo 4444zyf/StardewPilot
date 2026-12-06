@@ -248,13 +248,15 @@ internal sealed class Watcher
     /// <summary>True from the end of a copilot job until the player next moves or uses a tool (set by the mod).</summary>
     public Func<bool> CopilotHasFarmer { get; set; } = () => false;
 
-    private string ControlNow()
+    private bool jobStartedInSelfPlay;
+
+    public string ControlNow()
     {
         if (this.selfPlay.Enabled)
             return Control.SelfPlay;
         if (this.runner.IsRunning && !this.config().Dev.WatchJobsAsHand)
         {
-            if (this.cur?.Control == Control.SelfPlay)
+            if (this.jobStartedInSelfPlay)
                 return Control.SelfPlay; // a self-play job runs on after self-play stops
             return this.ScheduledRunning() ? Control.Scheduled : Control.Asked;
         }
@@ -321,6 +323,7 @@ internal sealed class Watcher
     /// <summary>A job started: what the player did by hand until now belongs to the hand slice, and what the job does to the next.</summary>
     public void OnJobStarted()
     {
+        this.jobStartedInSelfPlay = this.selfPlay.Enabled;
         if (this.day != null && this.cur != null && this.ControlNow() != this.cur.Control)
             this.CutAndOpen("job start");
     }

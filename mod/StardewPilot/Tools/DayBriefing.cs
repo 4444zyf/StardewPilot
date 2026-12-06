@@ -6,12 +6,11 @@ using StardewModdingAPI;
 using StardewPilot.Apprentice;
 using StardewPilot.Guide;
 using StardewPilot.Memory;
+using StardewPilot.Planner;
 using StardewValley;
 using StardewValley.GameData.Crops;
-using StardewValley.Internal;
 using StardewValley.Locations;
 using StardewValley.TerrainFeatures;
-using SObject = StardewValley.Object;
 
 namespace StardewPilot.Tools;
 
@@ -24,19 +23,19 @@ internal static class DayBriefing
     /// <summary>The routines scheduled for today (set by the mod): name, time, and "offer" or "self".</summary>
     public static Func<List<(string name, int at, string start)>>? RoutinesToday;
 
-    public static ToolDef Tool(MemoryStore memory, Func<ModConfig> config, ApprenticeService apprentice) => new()
+    public static ToolDef Tool(MemoryStore memory, Func<ModConfig> config, ApprenticeService apprentice, IMonitor monitor) => new()
     {
         Name = "get_day_briefing",
         Description =
             "Today's briefing facts: weather today and tomorrow, luck (the TV fortune teller's levels), birthdays with the best gift the player owns, a festival, " +
-            "crops ready, crops that die tomorrow, machines with output ready, the Traveling Cart's bundle items, quests ending soon, a finished tool upgrade, " +
+            "crops ready, crops that die tomorrow, machines with output ready, today's reachable forage and Traveling Cart stock, quests ending soon, a finished tool upgrade, " +
             "bundle items about to go out of season, what the player usually does on a day like today (a habit), and yesterday's record. Only parts with something to report are included.",
-        Handler = _ => Build(memory, config(), apprentice, morning: false, selfPlay: false).facts,
+        Handler = _ => Build(memory, config(), apprentice, monitor, morning: false, selfPlay: false).facts,
     };
 
     /// <summary>The facts, and a plain-text version the mod shows when no agent words them.</summary>
     /// <param name="morning">The morning briefing itself (not the tool): it may carry the one-time offer of the usual morning.</param>
-    public static (Dictionary<string, object?> facts, List<string> lines) Build(MemoryStore memory, ModConfig cfg, ApprenticeService apprentice, bool morning, bool selfPlay)
+    public static (Dictionary<string, object?> facts, List<string> lines) Build(MemoryStore memory, ModConfig cfg, ApprenticeService apprentice, IMonitor monitor, bool morning, bool selfPlay, CampaignView[]? campaignFacts = null)
     {
         var facts = new Dictionary<string, object?>();
         var lines = new List<string>();
@@ -45,6 +44,10 @@ internal static class DayBriefing
         bool everything = cfg.TellMeEverything;
 
         facts["date"] = $"{Game1.currentSeason} {Game1.dayOfMonth}, year {Game1.year} ({Game1.shortDayNameFromDayOfSeason(Game1.dayOfMonth)})";
+
+        CampaignView[] campaigns = campaignFacts ?? Campaigns.Build(memory, cfg);
+        if (campaigns.Length > 0)
+            facts["campaigns"] = campaigns;
 
         // Festival first: it shapes the whole day.
         if (DataLoader.Festivals_FestivalDates(Game1.content).TryGetValue($"{Game1.currentSeason}{Game1.dayOfMonth}", out string? festival))
@@ -108,26 +111,17 @@ internal static class DayBriefing
         if (dying > 0) { facts["cropsDyingTomorrow"] = dying; lines.Add(I18n.Get("briefing.crops-dying", new { count = dying })); }
         if (machines > 0) { facts["machinesReady"] = machines; lines.Add(I18n.Get("briefing.machines-ready", new { count = machines })); }
 
-        // The Traveling Cart: only items a bundle still needs.
-        if (Game1.getLocationFromName("Forest") is Forest forest && forest.ShouldTravelingMerchantVisitToday() && needs.Count > 0)
+        if (cfg.TodaysFinds)
         {
-            var cart = new List<object>();
-            try
+            var finds = TodaysFinds.Capture(memory, monitor);
+            string[] details = finds.Lines().Skip(1).ToArray();
+            if (details.Length > 0)
             {
-                foreach ((ISalable item, ItemStockInformation info) in ShopBuilder.GetShopStock("Traveler"))
-                {
-                    if (item is not Item i || info.TradeItem != null || !needs.Any(n => n.QualifiedId == i.QualifiedItemId && i.Quality >= n.MinQuality))
-                        continue;
-                    cart.Add(new { item = i.DisplayName, price = info.Price, forBundle = needs.First(n => n.QualifiedId == i.QualifiedItemId).Bundle });
-                    lines.Add(I18n.Get("briefing.cart", new { item = i.DisplayName, price = info.Price }));
-                }
+                facts["todaysFinds"] = details;
+                lines.AddRange(finds.Lines(forLetter: true));
             }
-            catch (Exception)
-            {
-                // a mod removed the cart's shop
-            }
-            if (cart.Count > 0)
-                facts["travelingCartBundleItems"] = cart;
+            if (finds.BundleOffers() is { Length: > 0 } bundleOffers)
+                facts["travelingCartBundleItems"] = bundleOffers;
         }
 
         // Quests that run out today or tomorrow, and a finished tool upgrade.
@@ -175,6 +169,12 @@ internal static class DayBriefing
                 lines.Add(I18n.Get("briefing.yesterday", new { gold = bin.Groups[1].Value }));
         }
 
+        if ((!morning || selfPlay) && BackpackAdvice.Suggest(memory, cfg, beforeOpening: true) is { } upgrade)
+        {
+            facts["backpackUpgrade"] = upgrade;
+            lines.Add(upgrade);
+        }
+
         apprentice.AddToBriefing(facts, lines, morning, selfPlay);
 
         // The routines scheduled for today (none in self-play, where schedules do nothing). The least important line.
@@ -192,6 +192,13 @@ internal static class DayBriefing
         }
 
         facts["how"] = "Weather, birthdays, festival, quests, cart stock: raw or asked of the game. Luck: the TV's thresholds applied by the mod. Crops ready and dying, gift ideas, last chances: computed.";
+        if (campaigns.FirstOrDefault() is { } lead)
+            lines.Add(lead.Summary);
+        if (FarmPlanner.SummaryLine(memory) is { } plan)
+        {
+            facts["farmPlan"] = plan;
+            lines.Add(plan);
+        }
         return (facts, lines);
     }
 

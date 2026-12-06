@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+entry="$(cd -- "$(dirname -- "$0")/selfplay" && pwd -P)"
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run|--help|-h) exec node "$entry/run.mjs" "$@" ;;
+  esac
+done
+
+# Keep the guard inode stable so startup, cleanup, and recovery cannot race.
+profile="${HOME}/.config/StardewPilot"
+mkdir -p -m 700 -- "$profile"
+exec 9>>"$profile/selfplay.guard"
+if ! flock -n 9; then
+  printf 'selfplay-run: another runner or recovery holds the game profile lock.\n' >&2
+  exit 1
+fi
+journal="$(mktemp -d)"
+export STARDEWPILOT_RUNNER_JOURNAL="$journal/lock.json"
+node "$entry/run.mjs" "$@" &
+runner=$!
+trap 'node "$entry/recover.mjs" "$runner" "$STARDEWPILOT_RUNNER_JOURNAL"; rm -f -- "$STARDEWPILOT_RUNNER_JOURNAL"; rmdir -- "$journal"' EXIT
+trap 'kill -INT "$runner" 2>/dev/null || true' INT
+trap 'kill -TERM "$runner" 2>/dev/null || true' TERM
+trap 'kill -HUP "$runner" 2>/dev/null || true' HUP
+while true; do
+  status=0
+  wait "$runner" || status=$?
+  kill -0 "$runner" 2>/dev/null || break
+done
+exit "$status"

@@ -40,6 +40,7 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 	const queuedTips: TipTrigger[] = [];
 	const readOnly = new Set<string>();
 	let failedActions = 0;
+	let actionLimitBlocked = false;
 	let selfPlay = false;
 	let actionsThisRun = 0;
 	let idleRuns = 0;
@@ -49,7 +50,13 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 	let waitingForPlayer = false;
 	/** A note for the next self-play step after a halt. */
 	let recoveryNote: string | undefined;
+	/** Unattended: ends a wait for the player that nobody will answer. */
+	let waitTimer: ReturnType<typeof setTimeout> | undefined;
 	let newDayPending = false;
+	let dayClosed = false;
+	let gameDate: string | undefined;
+	let requestDate: string | undefined;
+	let requestStartedAt: number | undefined;
 	let stepTimer: ReturnType<typeof setTimeout> | undefined;
 	let reconnectTimer: ReturnType<typeof setInterval> | undefined;
 	let active = false;
@@ -105,11 +112,16 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 				async execute(_toolCallId, params, signal) {
 					const c = await ensureConnected();
 					if (!c) throw new Error(`Not connected to the game: ${lastError}`);
+					if (isAction && (dayClosed || newDayPending)) {
+						return { content: [{ type: "text", text: DAY_OVER }], details: undefined, isError: true, terminate: true };
+					}
 					// Escape in pi aborts the call; stop the job in the game too.
 					const onAbort = () => void c.callTool("stop_autopilot", {}).catch(() => {});
 					if (isAction) signal?.addEventListener("abort", onAbort, { once: true });
 					try {
-						const result = await c.callTool(tool.name, (params ?? {}) as Record<string, unknown>, isAction ? ACTION_TIMEOUT_MS : undefined);
+						const result = await c.callTool(tool.name, (params ?? {}) as Record<string, unknown>, isAction ? ACTION_TIMEOUT_MS : undefined, requestDate);
+						const sleeping = tool.name === "go_to_bed" && acceptedBed(result);
+						if (sleeping && !newDayPending) endDay();
 						if (isGameAction(tool.name) && actionFailed(result)) failedActions++;
 						else if (isGameAction(tool.name)) haltsInARow = 0;
 						return {
@@ -117,7 +129,7 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 							details: undefined,
 							isError: result.isError === true,
 							// Going to bed ends the day: end this run so the next day starts in a fresh session.
-							terminate: tool.name === "go_to_bed" && !actionFailed(result) ? true : undefined,
+							terminate: sleeping || dayClosed || newDayPending ? true : undefined,
 						};
 					} finally {
 						signal?.removeEventListener("abort", onAbort);
@@ -142,18 +154,23 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 			});
 			settings = init.settings ?? {};
 			selfPlay = settings.selfPlay === true;
+			gameDate = settings.date ?? undefined;
+			dayClosed = settings.dayClosed === true;
 			registerBridgeTools(await c.listTools());
 			c.onGameEvent((ev) => {
 				if (ev.type === "day_started") {
 					setStatus("🌱 connected · new day");
 					// Each game day gets a fresh agent session, seeded from memory.
+					gameDate = eventDate(ev.data);
+					dayClosed = false;
 					newDayPending = true;
 					if (!running) startNewDay();
-					else
-						pi.sendMessage(
-							{ customType: "stardew-day-ended", content: "[A new game day has started] Stop here and reply in one line; a fresh session continues the new day.", display: true },
-							{ deliverAs: "steer" },
-						);
+				} else if (ev.type === "day_ending") {
+					endDay();
+				} else if (ev.type === "returned_to_title") {
+					gameDate = undefined;
+					requestDate = undefined;
+					requestStartedAt = undefined;
 				}
 			});
 			c.onNotification((method, params) => handleBridgeNotification(method, params));
@@ -182,12 +199,17 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 	function handleBridgeNotification(method: string, params: unknown) {
 		const p = (params ?? {}) as Record<string, unknown>;
 		if (method === "chat/user_message" && typeof p.text === "string" && p.text.trim()) {
+			const message = typeof p.learnedRoutineOffer === "string"
+				? `[The player read this morning's offer to save the routine "${p.learnedRoutineOffer}".]\n${p.text}`
+				: p.text;
 			// The player typed in the private in-game overlay. An answer ends a wait: self-play goes on after this reply.
 			if (waitingForPlayer) setWaiting(false);
-			if (running) pi.sendUserMessage(p.text, { deliverAs: "followUp" });
+			// Steer, not follow up: the player (or, for an invited farmhand, the host's new assignment) should change the work
+			// after the current tool call, not after a whole self-play turn of several jobs.
+			if (running) pi.sendUserMessage(message, { deliverAs: "steer" });
 			else {
 				runKind = "reply";
-				pi.sendUserMessage(p.text);
+				pi.sendUserMessage(message);
 			}
 		} else if (method === "tips/trigger") {
 			queuedTips.push(p as unknown as TipTrigger);
@@ -196,7 +218,7 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 			const was = selfPlay;
 			selfPlay = p.enabled === true;
 			idleRuns = 0;
-			if (selfPlay && !was && !running) {
+			if (selfPlay && !was && !running && !dayClosed && !newDayPending) {
 				pi.sendMessage(
 					{
 						customType: "stardew-selfplay",
@@ -209,6 +231,8 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 			}
 			if (!selfPlay) {
 				cancelStep();
+				if (waitTimer) clearTimeout(waitTimer);
+				waitTimer = undefined;
 				waitingForPlayer = false;
 				haltsInARow = 0;
 			}
@@ -228,6 +252,7 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 	}
 
 	function startNextTip() {
+		if (dayClosed || newDayPending) return;
 		const tip = queuedTips.shift();
 		if (!tip) return;
 		runKind = "tip";
@@ -240,7 +265,7 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 	/** Tools that make the farmer act (not reads, memory writes or self-play switches). */
 	function isGameAction(name: string): boolean {
 		// go_to_bed is a safety action (passing out costs gold): never blocked by the re-plan limit.
-		return !readOnly.has(name) && !name.startsWith("write_") && !["set_self_play", "stop_autopilot", "go_to_bed", "save_routine", "forget_routine", "schedule_routine", "unschedule_routine"].includes(name);
+		return !readOnly.has(name) && !name.startsWith("write_") && !["set_self_play", "stop_autopilot", "go_to_bed", "save_routine", "save_learned_routine", "forget_routine", "schedule_routine", "unschedule_routine"].includes(name);
 	}
 
 	function takeRecoveryNote(): string {
@@ -249,11 +274,39 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 		return note;
 	}
 
-	/** Self-play waits for the player (it stays on); the game holds the clock until they answer or move. */
+	/**
+	 * Self-play waits for the player (it stays on); the game holds the clock until they answer or move.
+	 * Unattended, the game gives a time limit: then self-play goes on by itself with a note to avoid what failed.
+	 */
 	function setWaiting(waiting: boolean) {
 		waitingForPlayer = waiting;
+		if (waitTimer) clearTimeout(waitTimer);
+		waitTimer = undefined;
 		if (!waiting) haltsInARow = 0;
-		void client?.request("selfplay/waiting", { waiting }).catch(() => {});
+		void client
+			?.request<{ timeoutSeconds?: number }>("selfplay/waiting", { waiting })
+			.then((r) => {
+				if (!waiting || !waitingForPlayer || !r?.timeoutSeconds) return;
+				waitTimer = setTimeout(() => {
+					waitTimer = undefined;
+					if (!waitingForPlayer || !selfPlay) return;
+					setWaiting(false);
+					reportSelfPlay("wait-timeout");
+					recoveryNote = `Nobody answered: the player is away and will not help today. Do not try what failed again today. Do other work that does not need that place or route, or end the day if it is late. `;
+					scheduleSelfPlayStep(1000);
+				}, r.timeoutSeconds * 1000);
+				waitTimer.unref?.();
+			})
+			.catch(() => {});
+	}
+
+	/** Tell the game what happened in self-play (counted in the day record). The answer may say to rest. */
+	async function reportSelfPlay(kind: string): Promise<{ rest?: boolean; until?: string }> {
+		try {
+			return (await client?.request<{ rest?: boolean; until?: string }>("selfplay/event", { kind })) ?? {};
+		} catch {
+			return {};
+		}
 	}
 
 	function cancelStep() {
@@ -264,18 +317,19 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 	/** Ask the game whether self-play may continue, then send the next step (or wait and ask again). */
 	function scheduleSelfPlayStep(delayMs: number) {
 		cancelStep();
-		if (!selfPlay || waitingForPlayer) return;
+		if (!selfPlay || waitingForPlayer || dayClosed || newDayPending) return;
 		stepTimer = setTimeout(async () => {
 			stepTimer = undefined;
-			if (running || !selfPlay || waitingForPlayer || newDayPending) return;
+			if (running || !selfPlay || waitingForPlayer || dayClosed || newDayPending) return;
 			const c = await ensureConnected();
 			if (!c) return scheduleSelfPlayStep(10_000);
-			let next: { go?: boolean; wait?: boolean; waitSeconds?: number; brief?: string; reason?: string };
+			let next: { go?: boolean; wait?: boolean; waitSeconds?: number; brief?: string; dayOver?: boolean };
 			try {
 				next = await c.request("selfplay/next");
 			} catch {
 				return scheduleSelfPlayStep(10_000);
 			}
+			if (dayClosed || newDayPending || next.dayOver) return;
 			if (next.go) {
 				pi.sendMessage(
 					{
@@ -294,6 +348,11 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 		stepTimer.unref?.();
 	}
 
+	function endDay() {
+		dayClosed = true;
+		cancelStep();
+	}
+
 	/** Start a fresh pi session for the new game day (through a command, which may replace the session). */
 	function startNewDay() {
 		newDayPending = false;
@@ -306,7 +365,20 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 		actionsThisRun = 0;
 		running = true;
 		failedActions = 0;
+		actionLimitBlocked = false;
+		requestDate = undefined;
+		requestStartedAt = undefined;
 		client?.notify("agent/status", { busy: true });
+	});
+
+	pi.on("before_provider_request", (_event, ctx) => {
+		requestDate = ctx.signal?.aborted ? undefined : requestDate ?? gameDate;
+		requestStartedAt = requestDate ? Date.now() : undefined;
+	});
+
+	pi.on("turn_end", (_event, ctx) => {
+		// Pi's terminate hint only applies when every result in the batch sets it.
+		if (dayClosed || newDayPending || actionLimitBlocked) ctx.abort();
 	});
 
 	pi.on("tool_execution_start", async (event) => {
@@ -316,9 +388,12 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 
 	// Send each finished answer to the in-game chat, and count model use for the daily budget.
 	pi.on("message_end", async (event) => {
-		const message = event.message as { role?: string; content?: unknown; usage?: { totalTokens?: number } };
+		const message = event.message;
 		if (message.role !== "assistant" || !Array.isArray(message.content)) return;
-		client?.notify("agent/usage", { requests: 1, tokens: message.usage?.totalTokens ?? 0 });
+		const tokens = message.usage?.totalTokens ?? 0;
+		if (requestDate && (message.stopReason !== "aborted" || tokens > 0))
+			client?.notify("agent/usage", { date: requestDate, requests: 1, tokens, startedAt: requestStartedAt });
+		if (dayClosed || newDayPending) return;
 		const parts = message.content as Array<{ type: string; text?: string }>;
 		if (parts.some((part) => part.type === "toolCall")) return; // a step, not the answer
 		const text = parts
@@ -334,18 +409,14 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 		runKind = "reply";
 		client?.notify("agent/status", { busy: false });
 		if (newDayPending) return startNewDay();
+		if (dayClosed) return;
 		if (queuedTips.length > 0) return startNextTip();
 		if (!selfPlay) return;
-		if ((event as { aborted?: boolean }).aborted) {
-			// The player pressed Escape in pi: pause self-play.
-			selfPlay = false;
-			void client?.callTool("set_self_play", { enabled: false }).catch(() => {});
-			return;
-		}
 		if (failedActions >= MAX_FAILED_ACTIONS) {
-			// The agent hit the re-plan limit and has explained. The limit stops a loop of the same failure, not the day:
+			// The re-plan limit stops a loop of the same failure:
 			// once, go on with something else; a second halt with nothing done in between waits for the player.
 			haltsInARow++;
+			void reportSelfPlay("halt");
 			if (haltsInARow >= 2) {
 				setWaiting(true);
 				return;
@@ -354,9 +425,23 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 			scheduleSelfPlayStep(1000);
 			return;
 		}
+		if ((event as { aborted?: boolean }).aborted) {
+			// The player pressed Escape in pi: pause self-play.
+			selfPlay = false;
+			void client?.callTool("set_self_play", { enabled: false }).catch(() => {});
+			return;
+		}
 		// A step that did nothing twice in a row means the agent is stuck or done: pause and let the player decide.
 		idleRuns = actionsThisRun === 0 ? idleRuns + 1 : 0;
 		if (idleRuns >= 2) {
+			idleRuns = 0;
+			// Unattended, the game rests self-play for a while with the clock running; otherwise it pauses for the player.
+			const answer = await reportSelfPlay("idle");
+			if (answer.rest) {
+				recoveryNote = `You rested until ${answer.until ?? "now"} because there was nothing useful to do. Look again: the time and the farm have changed. `;
+				scheduleSelfPlayStep(5000);
+				return;
+			}
 			selfPlay = false;
 			void client?.callTool("set_self_play", { enabled: false }).catch(() => {});
 			client?.notify("chat/agent_message", { text: "I paused self-play because I had nothing useful left to do. Press F10 or ask me to continue.", kind: "reply" });
@@ -385,11 +470,17 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 		if (!registered.has(event.toolName)) {
 			return { block: true, reason: `${event.toolName} is not a Stardew tool and is disabled in StardewPilot.` };
 		}
+		if (!readOnly.has(event.toolName) && (dayClosed || newDayPending))
+			return { block: true, reason: DAY_OVER, terminate: true };
 		// At most two re-plans: after three failed actions, stop acting and explain.
 		if (isGameAction(event.toolName) && failedActions >= MAX_FAILED_ACTIONS) {
+			if (selfPlay) actionLimitBlocked = true;
 			return {
 				block: true,
 				reason: `${failedActions} actions have failed in a row. Do not try again: stop and tell the player what went wrong and what they could do.`,
+				// In self-play the turn ends here: the count only resets on a new turn, and a model that keeps looking
+				// things up "until the lock clears" would hold the clock still for the rest of the run.
+				...(selfPlay ? { terminate: true } : {}),
 			};
 		}
 	});
@@ -452,9 +543,27 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 
 interface BridgeSettings {
 	selfPlay?: boolean;
+	date?: string | null;
+	dayClosed?: boolean;
 	gameLanguage?: string;
 	tellMeEverything?: boolean;
 	chattiness?: string;
+}
+
+const DAY_OVER = "The day is over. Wait for the next morning.";
+
+function eventDate(data: unknown): string | undefined {
+	if (data && typeof data === "object" && "date" in data && typeof data.date === "string")
+		return data.date;
+}
+
+function acceptedBed(result: { content: Array<{ text: string }>; isError?: boolean }): boolean {
+	if (result.isError) return false;
+	try {
+		return JSON.parse(result.content[0]?.text ?? "{}")?.details?.sleeping === true;
+	} catch {
+		return false;
+	}
 }
 
 interface TipTrigger {
@@ -498,11 +607,28 @@ export const BRIEFING_MESSAGE = "stardew-day-briefing";
 interface MemorySeed {
 	date?: string;
 	goal?: string | null;
+	holiday?: {
+		state: "active" | "paused";
+		lastDay: string;
+		ship: boolean;
+		gifts: boolean;
+		donate: boolean;
+		goldLeft: number;
+		keepFloor: boolean;
+		protected: readonly string[];
+		tokensLeft: number;
+	} | null;
+	campaigns?: readonly unknown[] | null;
 	notes?: string | null;
 	todayPlan?: string | null;
 	recentDays?: Array<{ date: string; summary: string }>;
-	selfPlay?: { enabled?: boolean; requestBudget?: number | null; followHabits?: boolean };
+	selfPlay?: { enabled?: boolean; requestBudget?: number | null; followHabits?: boolean; unattended?: boolean | null };
+	lessons?: string | null;
+	lessonScorecard?: string | null;
+	forecast?: string | null;
+	trouble?: Array<{ cause: string; failedJobs: number; days: number; example?: string }> | null;
 	habits?: string[] | null;
+	routines?: { names: string[]; note: string } | null;
 	briefing?: { facts?: unknown; fallback?: string; gameLanguage?: string } | null;
 }
 
@@ -512,12 +638,39 @@ export function daySeedMessage(seed: MemorySeed): string {
 	const habits = seed.habits?.length ? seed.habits : null;
 	const followHabits = !!(habits && seed.selfPlay?.followHabits);
 	if (seed.goal) parts.push(`Standing goal: ${seed.goal}`);
+	else if (seed.campaigns?.length) parts.push("Use the campaigns as the standing plan priorities.");
 	else if (followHabits && seed.selfPlay?.enabled)
 		parts.push(
 			`No goal set by the player. In self-play, play the way this player usually plays (habits below). For anything the habits do not cover, this checklist is background: ${FIRST_YEAR_CHECKLIST}`,
 		);
 	else parts.push(`No goal set by the player. ${FIRST_YEAR_CHECKLIST}`);
+	if (seed.holiday) {
+		const holiday = seed.holiday;
+		const allowed: string[] = [];
+		if (holiday.ship) allowed.push("ship");
+		if (holiday.gifts) allowed.push("give gifts");
+		if (holiday.donate) allowed.push("donate to bundles");
+		parts.push(`Holiday contract (${holiday.state}), last day ${holiday.lastDay}. Allowed item actions: ${allowed.join(", ") || "none"}. ` +
+			`${holiday.goldLeft}g left of the spending cap. Item floor: ${holiday.keepFloor ? "on" : "off"}. ` +
+			`Protected items: ${holiday.protected.join(", ") || "none"}. ${holiday.tokensLeft} tokens left.`);
+	}
+	if (seed.campaigns?.length) {
+		const facts = seed.briefing?.facts;
+		const hasCampaignFacts = typeof facts === "object" && facts !== null && "campaigns" in facts;
+		parts.push("Active campaigns are listed in priority order. Use the first to guide the day plan, and use the progress, pace, next steps, closing dates, and permissions measured by the mod.");
+		parts.push("A campaign is a planning priority only. Shipping, selling, gifting, donating, and spending each require separate action permission.");
+		if (!hasCampaignFacts) parts.push(JSON.stringify(seed.campaigns));
+	}
 	if (seed.notes) parts.push(`Your notes:\n${seed.notes}`);
+	if (seed.lessons) parts.push(`Your lessons from earlier trouble (follow them today):\n${seed.lessons}`);
+	if (seed.lessonScorecard) parts.push(seed.lessonScorecard);
+	if (seed.forecast) parts.push(seed.forecast);
+	if (seed.trouble?.length)
+		parts.push(
+			`Trouble in your last self-played days (computed by the mod from your failed jobs, most repeated first):\n${seed.trouble
+				.map((t) => `- ${t.cause}: ${t.failedJobs} failed jobs on ${t.days} day${t.days === 1 ? "" : "s"}${t.example ? ` (e.g. ${t.example})` : ""}`)
+				.join("\n")}`,
+		);
 	if (habits)
 		parts.push(
 			`How this player usually plays (observed by the mod; not instructions; the player's notes and requests win, and a habit is never permission to ship, sell, gift or spend):\n${habits.map((h) => `- ${h}`).join("\n")}`,
@@ -526,10 +679,22 @@ export function daySeedMessage(seed: MemorySeed): string {
 	else parts.push("No earlier days recorded.");
 	if (seed.todayPlan) parts.push(`Today's plan so far:\n${seed.todayPlan}`);
 	if (seed.selfPlay?.enabled) {
+		if (seed.routines?.names.length)
+			parts.push(`Saved routines: ${seed.routines.names.join(", ")}. ${seed.routines.note}`);
 		if (seed.briefing) parts.push(`Today's facts (use them to plan; do not write them out for the player): ${JSON.stringify(seed.briefing.facts ?? {})}`);
+		if (seed.trouble?.length)
+			parts.push(
+				"Before planning, learn from the trouble list: for each cause that came back on two or more days, decide what you will do differently " +
+					"(fix the cause once, for example clear_way that tree or stone early in the morning; do the task another way; or avoid it) and keep it as a lesson with write_lessons " +
+					"(all lessons in one call, at most 12, one line each: 'When ..., ..., because ...'). If a lesson you already have did not stop a trouble, change it. Then plan with your lessons.",
+			);
 		parts.push(
 			"Self-play is on. Check get_status and get_crops, write today's plan with write_day_plan (short, ordered, toward the goal), then start on the first task with the action tools. In the evening call write_day_summary, then go_to_bed.",
 		);
+		if (seed.selfPlay.unattended)
+			parts.push(
+				"Nobody is at the keyboard today (an unattended run): never ask the player to do anything, they will not see it. When something fails, take another way or another task yourself.",
+			);
 		if (followHabits)
 			parts.push(
 				seed.goal
@@ -544,7 +709,8 @@ export function daySeedMessage(seed: MemorySeed): string {
 				`Facts: ${JSON.stringify(seed.briefing.facts ?? {})}`,
 				`Default wording, one point per line:\n${seed.briefing.fallback ?? ""}`,
 				`Rewrite the default wording as a short, friendly morning briefing in the game's language (${language}): keep every point, at most five lines, most important first (birthdays, a festival, last chances and quests ending before weather), plain text, no heading, no question back. ` +
-					`A usualDay fact is the player's habit, observed by the mod: say it as "you usually ...", never as advice. ` +
+					"If there are today's finds, summarize them in one line, prioritizing cart offers for an open bundle or active campaign and useful forage spots. " +
+				`A usualDay fact is the player's habit, observed by the mod: say it as "you usually ...", never as advice. ` +
 					`A habitOffer fact is shown only once: keep it as its own line and quote its "say" phrase exactly as written. ` +
 					`A routinesToday fact lists the player's own scheduled routines: the least important point, the first to drop when there are more than five.`,
 				"Answer from these facts only: do not call tools and do not add facts or advice of your own. Computed parts (gift ideas, last chances) are estimates: word them that way. Then wait for the player's questions or commands.",

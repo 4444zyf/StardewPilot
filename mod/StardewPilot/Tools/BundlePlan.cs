@@ -3,10 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using StardewPilot.Guide;
+using StardewPilot.Memory;
 using StardewValley;
 using StardewValley.GameData.Crops;
 using StardewValley.Internal;
 using StardewValley.Locations;
+using StardewValley.Objects;
+using StardewValley.TerrainFeatures;
 
 namespace StardewPilot.Tools;
 
@@ -17,7 +20,10 @@ namespace StardewPilot.Tools;
 /// </summary>
 internal static class BundlePlan
 {
+    private const string CartName = "Traveling Cart (in the forest today)";
+
     /// <summary>Shops whose stock is checked for bundle items, with the map that must have been visited.</summary>
+
     private static readonly (string Shop, string Name, string Map)[] Shops =
     {
         ("SeedShop", "Pierre's General Store", "SeedShop"),
@@ -48,7 +54,13 @@ internal static class BundlePlan
         public BundleHelper.Need Need = null!;
         public string Name = "";
         public int Owned;
+        public int InBackpack;
+        public int PlantedHarvestThisYear;
+        public int? CampaignClosesIn;
+        public int? CampaignNextIn;
+        public bool CampaignNextIsPlanting;
         public string? Where;
+        public string? Storage;
         public List<Dictionary<string, object?>> Sources = new();
         public string? AvailableUntil;
         public int? DaysLeft;
@@ -69,15 +81,19 @@ internal static class BundlePlan
             .Select(g => new
             {
                 room = g.Key.Room,
+                bundleIndex = g.First().Need.BundleIndex,
                 bundle = g.Key.Bundle,
                 slotsStillNeeded = g.Key.SlotsStillRequired,
                 items = g.Select(p => new
                 {
                     item = p.Name,
-                    id = p.Need.QualifiedId,
+                    id = p.Need.Ingredient.category.HasValue ? p.Need.RawId : p.Need.QualifiedId,
                     count = p.Need.Quantity,
                     minQuality = p.Need.MinQuality > 0 ? ItemFinder.QualityName(p.Need.MinQuality) : null,
                     owned = p.Owned,
+                    plantedHarvestThisYear = p.PlantedHarvestThisYear,
+                    nextPlantingDate = p.CampaignNextIsPlanting && p.CampaignNextIn is int next
+                        ? DayRecordRules.DateKey(Campaigns.Today + next) : null,
                     where = p.Where,
                     getFrom = p.Unknown ? null : p.Sources,
                     source = p.Unknown ? "Source not in the data I read (only crops, fish and today's shop stock are checked)." : null,
@@ -93,32 +109,44 @@ internal static class BundlePlan
             bundles,
             note = "slotsStillNeeded can be fewer than the items listed: those bundles take any few of them. 'owned' counts the backpack, chests and fridges at the needed quality.",
             how = "Needs: raw (the save's bundle data). Owned: computed (find_items). Crop and fish facts: raw game data; shop prices: today's stock from the game. " +
-                  "availableUntil and daysLeft: computed (season ends, last planting day with the crop's growing days; the greenhouse removes the limit for crops).",
+                  "availableUntil and daysLeft use season ends and last planting days. plantedHarvestThisYear estimates produce from existing crops with regular watering, before quality checks.",
         };
     }
 
     /// <summary>The plan for every empty bundle slot. Runs on the main thread.</summary>
-    public static List<ItemPlan> Plan()
+    public static List<ItemPlan> Plan(List<BundleHelper.Need>? needs = null, List<FoundItem>? scan = null)
     {
-        List<BundleHelper.Need> needs = BundleHelper.MissingNeeds();
+        needs ??= BundleHelper.MissingNeeds();
         if (needs.Count == 0)
             return new();
-        List<FoundItem> scan = ItemFinder.Scan();
+        scan ??= ItemFinder.Scan();
         Dictionary<string, List<(string shop, int price, bool reached)>> stock = TodaysStock();
         bool greenhouse = Game1.getFarm().greenhouseUnlocked.Value;
         Season season = Game1.GetSeasonForLocation(Game1.getFarm());
         int today = Game1.dayOfMonth;
+        Dictionary<string, int> planted = ForecastPlantedCrops(today);
 
         var plans = new List<ItemPlan>();
         foreach (BundleHelper.Need need in needs)
         {
+            var matches = scan.Where(f => need.Matches(f.Item)).ToList();
             var plan = new ItemPlan
             {
                 Need = need,
-                Name = ItemRegistry.GetDataOrErrorItem(need.QualifiedId).DisplayName,
-                Owned = ItemFinder.CountOwned(scan, need.QualifiedId, need.MinQuality),
-                Where = ItemFinder.WhereIs(scan, need.QualifiedId, need.MinQuality),
+                Name = need.DisplayName,
+                Owned = matches.Sum(f => f.Item.Stack),
+                InBackpack = Game1.player.Items.Where(need.Matches).Sum(i => i.Stack),
+                PlantedHarvestThisYear = planted.GetValueOrDefault(need.QualifiedId),
+                Where = ItemFinder.WhereIs(matches),
+                Storage = ItemFinder.WhereIs(matches.Where(f => f.Place != "backpack").ToList()),
             };
+            if (need.Ingredient.category.HasValue)
+            {
+                plans.Add(plan);
+                continue;
+            }
+
+            var windows = new List<(int? closesIn, int? nextIn)>();
 
             // Crop: a crop whose harvest is this item.
             foreach ((string seedId, CropData crop) in Game1.cropData)
@@ -147,6 +175,7 @@ internal static class BundlePlan
                     ["ripensIfPlantedToday"] = ripens,
                     ["greenhouse"] = greenhouse ? true : null,
                 });
+                windows.Add(greenhouse ? (null, 0) : Availability(crop.Seasons, season, today, days));
                 if (!greenhouse)
                 {
                     if (!inSeason)
@@ -159,9 +188,9 @@ internal static class BundlePlan
                     else
                         SetUntil(plan, null, null, true);
                 }
-                break;
             }
 
+            int cropWindowCount = windows.Count;
             // Fish: the places whose rules name it. Only real fish: fishing rules also hand out junk such as Wood.
             List<FishKnowledge.FishSource> fish = ItemRegistry.GetDataOrErrorItem(need.QualifiedId).Category == StardewValley.Object.FishCategory
                 ? FishKnowledge.Sources(need.QualifiedId)
@@ -182,6 +211,8 @@ internal static class BundlePlan
                 });
                 // Seasons where the player can actually fish: the reached places, if any are reached.
                 var usable = fish.Any(f => f.Reached) ? fish.Where(f => f.Reached).ToList() : fish;
+                windows.Add(usable.Any(f => f.Seasons == null)
+                    ? (null, 0) : Availability(usable.SelectMany(f => f.Seasons!).ToHashSet(), season, today, 0));
                 if (usable.All(f => f.Seasons != null))
                 {
                     var seasons = new HashSet<Season>(usable.SelectMany(f => f.Seasons!));
@@ -206,18 +237,66 @@ internal static class BundlePlan
                     ["kind"] = "shop",
                     ["today"] = sold.Select(b => new { b.shop, b.price, b.reached }).ToList(),
                 });
-            }
-
-            // Sold in a shop today: no season limit worth warning about.
-            if (plan.Sources.Any(x => (string?)x["kind"] == "shop"))
-            {
                 plan.AvailableUntil = null;
                 plan.DaysLeft = null;
+                if (sold.Any(entry => entry.reached && entry.shop != CartName))
+                    windows.Add((null, 0));
+                else if (sold.Any(entry => entry.shop == CartName))
+                    windows.Add((0, 0));
+            }
+            var available = windows.Where(window => window.nextIn == 0).ToList();
+            if (available.Count > 0)
+            {
+                if (available.All(window => window.closesIn.HasValue))
+                    plan.CampaignClosesIn = available.Max(window => window.closesIn);
+            }
+            else
+            {
+                plan.CampaignNextIn = windows.Where(window => window.nextIn > 0).Select(window => window.nextIn).Min();
+                plan.CampaignNextIsPlanting = plan.CampaignNextIn.HasValue
+                    && windows.Skip(cropWindowCount).All(window => window.nextIn != plan.CampaignNextIn);
             }
             plans.Add(plan);
         }
         return plans;
     }
+
+    private static Dictionary<string, int> ForecastPlantedCrops(int today)
+    {
+        var harvests = new Dictionary<string, int>();
+        int daysLeftInYear = (3 - Game1.seasonIndex) * 28 + 28 - today;
+        FarmHouse home = Utility.getHomeOfFarmer(Game1.player);
+        Utility.ForEachLocation(loc =>
+        {
+            if (loc is FarmHouse otherHome && otherHome != home)
+                return true;
+            Season season = Game1.GetSeasonForLocation(loc);
+            bool seasonless = !loc.IsOutdoors || loc.SeedsIgnoreSeasonsHere();
+            void Add(HoeDirt dirt)
+            {
+                if (dirt.crop is not { } crop || crop.dead.Value || crop.GetData() is not { } data
+                    || ItemRegistry.QualifyItemId(crop.indexOfHarvest.Value) is not { } id)
+                    return;
+                int daysAvailable = seasonless ? daysLeftInYear
+                    : data.Seasons.Contains(season) ? Math.Min(daysLeftInYear, DaysAvailable(data, season, today)) : -1;
+                int daysToHarvest = dirt.readyForHarvest() ? 0 : StateTools.DaysToHarvest(crop);
+                int count = CampaignRules.ForecastHarvestCount(daysToHarvest, daysAvailable, data.RegrowDays, data.HarvestMinStack);
+                if (count > 0)
+                    harvests[id] = harvests.GetValueOrDefault(id) + count;
+            }
+            foreach (var feature in loc.terrainFeatures.Values)
+                if (feature is HoeDirt dirt)
+                    Add(dirt);
+            foreach (var obj in loc.objects.Values)
+                if (obj is IndoorPot pot)
+                    Add(pot.hoeDirt.Value);
+            return true;
+        });
+        return harvests;
+    }
+
+    private static (int? closesIn, int? nextIn) Availability(IEnumerable<Season> seasons, Season season, int today, int growthDays) =>
+        CampaignRules.SeasonalWindow(seasons.Select(value => (int)value).ToHashSet(), (int)season, today, growthDays);
 
     /// <summary>With several seasonal sources the latest date wins: the item can be got while any source has it.</summary>
     private static void SetUntil(ItemPlan plan, string? until, int? daysLeft, bool nextToo)
@@ -262,7 +341,7 @@ internal static class BundlePlan
         var result = new Dictionary<string, List<(string shop, int price, bool reached)>>();
         var shops = Shops.ToList();
         if (Game1.getLocationFromName("Forest") is Forest forest && forest.ShouldTravelingMerchantVisitToday())
-            shops.Add(("Traveler", "Traveling Cart (in the forest today)", "Forest"));
+            shops.Add(("Traveler", CartName, "Forest"));
         foreach (var (shop, name, map) in shops)
         {
             Dictionary<ISalable, ItemStockInformation> items;

@@ -22,14 +22,17 @@ internal static class Blockers
         public string Report => this.Health is { } h ? $"{this.English} (health {h:0.#})" : this.English;
     }
 
-    public static Thing? At(GameLocation loc, Point t)
+    public static Thing? At(GameLocation loc, Point t, bool includeCharacters = true)
     {
         var v = new Vector2(t.X, t.Y);
-        if (loc.isCharacterAtTile(v) is { } npc)
-            return new Thing("villager", npc.Name, npc.displayName);
-        foreach (FarmAnimal a in loc.animals.Values)
-            if (a.TilePoint == t)
-                return new Thing("animal", $"an animal ({a.displayName})", a.displayName);
+        if (includeCharacters)
+        {
+            if (loc.isCharacterAtTile(v) is { } npc)
+                return new Thing("villager", npc.Name, npc.displayName);
+            foreach (FarmAnimal a in loc.animals.Values)
+                if (a.TilePoint == t)
+                    return new Thing("animal", $"an animal ({a.displayName})", a.displayName);
+        }
         if (loc.terrainFeatures.TryGetValue(v, out TerrainFeature? tf))
         {
             switch (tf)
@@ -65,14 +68,15 @@ internal static class Blockers
                 return new Thing("stone", "a stone", Health: obj.MinutesUntilReady);
             if (obj.IsTwig())
                 return new Thing("twig", "a twig");
-            return new Thing("object", $"an object ({obj.Name})", obj.DisplayName);
+            string name = ItemRegistry.GetData(obj.QualifiedItemId) == null ? obj.Name : obj.DisplayName;
+            return new Thing("object", $"an object ({name})", name);
         }
         foreach (Building b in loc.buildings)
             if (b.occupiesTile(v))
                 return new Thing("building", $"a building ({b.buildingType.Value})", StardewPilot.Tools.AnimalTools.BuildingName(b));
         foreach (StardewValley.Objects.Furniture f in loc.furniture)
             if (f.GetBoundingBox().Contains(t.X * 64 + 32, t.Y * 64 + 32))
-                return new Thing("object", $"furniture ({f.Name})", f.DisplayName);
+                return new Thing("object", $"furniture ({f.DisplayName})", f.DisplayName);
         return Navigation.IsWalkable(loc, t) ? null : new Thing("map", "part of the map (a wall, water or a cliff)");
     }
 

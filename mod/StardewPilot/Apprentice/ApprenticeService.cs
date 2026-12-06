@@ -54,15 +54,15 @@ internal sealed class ApprenticeService
     /// Day end: store the day's log, rebuild habits.md, drop logs older than the kept days, and return the lines for the
     /// day record. All of it is pending until the game saves.
     /// </summary>
-    public List<string> EndDay()
+    public List<string> EndDay(out DayLog? log)
     {
-        DayLog? log = this.Watcher.EndDay();
+        log = this.Watcher.EndDay();
         if (log == null)
             return new();
         Names names = AgentNames();
         this.memory.WriteActivity(log.Date, JsonConvert.SerializeObject(log));
 
-        var dates = this.memory.ActivityLogs().Select(x => x.date).OrderByDescending(MemoryStore.SortKey).ToList();
+        var dates = this.memory.ActivityLogs().Select(x => x.date).OrderByDescending(DayRecordRules.SortKey).ToList();
         foreach (string old in dates.Skip(HabitFinder.KeptDays))
             this.memory.DeleteActivity(old);
 
@@ -173,6 +173,17 @@ internal sealed class ApprenticeService
         ["Mines"] = "map.mines",
         ["SkullCave"] = "map.skull-cavern",
         ["Volcano"] = "map.volcano",
+        ["FarmCave"] = "map.farm-cave",
+        ["Desert"] = "map.desert",
+        ["Woods"] = "map.woods",
+        ["IslandSouth"] = "map.island-south",
+        ["IslandEast"] = "map.island-east",
+        ["IslandNorth"] = "map.island-north",
+        ["IslandWest"] = "map.island-west",
+        ["IslandNorthCave1"] = "map.island-cave",
+        ["IslandSouthEast"] = "map.island-southeast",
+        ["IslandSouthEastCave"] = "map.pirate-cove",
+        ["IslandWestCave1"] = "map.island-west-cave",
     };
 
     private static readonly Dictionary<string, string> ShopNames = new()
@@ -214,7 +225,7 @@ internal sealed class ApprenticeService
     /// <summary>English words for maps whose id does not read well; others are their id split into words.</summary>
     private static readonly Dictionary<string, string> EnglishMaps = new()
     {
-        ["Farm"] = "the farm", ["FarmHouse"] = "the farmhouse", ["Cabin"] = "a cabin", ["Greenhouse"] = "the greenhouse",
+        ["Farm"] = "the farm", ["FarmHouse"] = "the farmhouse", ["Cabin"] = "a cabin", ["Greenhouse"] = "the greenhouse", ["FarmCave"] = "the farm cave",
         ["Town"] = "Pelican Town", ["Forest"] = "Cindersap Forest", ["Mountain"] = "the mountain", ["Beach"] = "the beach",
         ["BusStop"] = "the Bus Stop", ["Backwoods"] = "the backwoods", ["Railroad"] = "the railroad", ["Woods"] = "the Secret Woods",
         ["Mine"] = "the mine entrance", ["Mines"] = "the mines", ["SkullCave"] = "the Skull Cavern", ["Volcano"] = "the volcano",
@@ -241,7 +252,9 @@ internal sealed class ApprenticeService
     }
 
     /// <summary>A map's name for a log line. The farm and its buildings show the farm's name, so they get plain words.</summary>
-    private static string MapName(string id)
+    private static string MapName(string id) => MapName(id, id);
+
+    internal static string MapName(string id, string fallback)
     {
         if (MapNames.TryGetValue(id, out string? special))
             return I18n.Get(special);
@@ -252,8 +265,9 @@ internal sealed class ApprenticeService
             StardewValley.Locations.Cabin => I18n.Get("map.cabin"),
             StardewValley.Locations.FarmHouse => I18n.Get("map.farmhouse"),
             { ParentBuilding: { } building } => AnimalTools.BuildingName(building),
-            { } loc => loc.DisplayName,
-            null => id,
+            { } loc when !string.IsNullOrWhiteSpace(loc.DisplayName) && loc.DisplayName != loc.Name => loc.DisplayName,
+            { } loc => loc.GetDisplayName() ?? fallback,
+            _ => fallback,
         };
     }
 

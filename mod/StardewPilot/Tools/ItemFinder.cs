@@ -116,7 +116,7 @@ internal static class ItemFinder
         c.playerChest.Value && !c.giftbox.Value &&
         c.SpecialChestType is Chest.SpecialChestTypes.None or Chest.SpecialChestTypes.BigChest or Chest.SpecialChestTypes.JunimoChest;
 
-    public static List<FoundItem> Scan()
+    public static List<FoundItem> Scan(bool includeMachineContents = false)
     {
         var found = new List<FoundItem>();
         Farmer me = Game1.player;
@@ -131,8 +131,8 @@ internal static class ItemFinder
         var junimoChests = new List<(GameLocation loc, Point tile)>();
         Utility.ForEachLocation(loc =>
         {
-            // Other players' homes are theirs: the copilot does not look into them.
-            if (loc is FarmHouse home && home != myHome)
+            // Item lookups skip other players' homes. Holdings total the whole farm and world.
+            if (!includeMachineContents && loc is FarmHouse home && home != myHome)
                 return true;
             bool stale = StateTools.IsPossiblyStale(loc);
 
@@ -151,7 +151,8 @@ internal static class ItemFinder
                 SObject obj = pair.Value;
                 if (obj is Chest chest)
                 {
-                    if (!IsStorageChest(chest))
+                    if (!IsStorageChest(chest) && !(includeMachineContents && chest.playerChest.Value
+                        && chest.SpecialChestType is Chest.SpecialChestTypes.AutoLoader or Chest.SpecialChestTypes.Enricher))
                         continue;
                     if (chest.SpecialChestType == Chest.SpecialChestTypes.JunimoChest)
                     {
@@ -165,35 +166,40 @@ internal static class ItemFinder
                             found.Add(new FoundItem(item, "chest", loc, tile, label, Fetchable: true, stale));
                     }
                 }
-                else if (obj.readyForHarvest.Value && obj.heldObject.Value is { } output and not Chest)
+                else if (includeMachineContents && obj.heldObject.Value is Chest { SpecialChestType: Chest.SpecialChestTypes.Enricher } enricher)
+                {
+                    foreach (Item? item in enricher.Items)
+                        if (item != null)
+                            found.Add(new FoundItem(item, "machine contents", loc, tile, null, Fetchable: false, stale));
+                }
+                else if (obj.heldObject.Value is { } output and not Chest
+                    && (obj.readyForHarvest.Value || includeMachineContents && obj.GetMachineData() != null))
                 {
                     found.Add(new FoundItem(output, "machine output", loc, tile, obj.DisplayName, Fetchable: false, stale));
                 }
             }
             return true;
-        });
+        }, includeGenerated: includeMachineContents);
 
-        // One shared store, however many Junimo chests are placed. Fetchable through any placed Junimo chest.
+        // One shared store. Like the workbench, automatic sourcing leaves Junimo chests alone.
         if (junimoChests.Count > 0)
         {
             var (loc, tile) = junimoChests.OrderBy(j => j.loc == Game1.currentLocation ? 0 : 1).First();
             foreach (Item? item in me.team.GetOrCreateGlobalInventory("JunimoChests"))
             {
                 if (item != null)
-                    found.Add(new FoundItem(item, "Junimo chest", loc, tile, "Junimo Chest", Fetchable: true, PossiblyStale: false));
+                    found.Add(new FoundItem(item, "Junimo chest", loc, tile, "Junimo Chest", Fetchable: false, PossiblyStale: false));
             }
         }
         return found;
     }
 
-    /// <summary>Total count of an item (any quality at or above minQuality) across all kept places.</summary>
-    public static int CountOwned(List<FoundItem> scan, string qualifiedId, int minQuality = 0) =>
-        scan.Where(f => f.Item.QualifiedItemId == qualifiedId && f.Item.Quality >= minQuality).Sum(f => f.Item.Stack);
-
     /// <summary>A short "where" for one item, for other tools: the backpack first, then the nearest place.</summary>
-    public static string? WhereIs(List<FoundItem> scan, string qualifiedId, int minQuality = 0)
+    public static string? WhereIs(List<FoundItem> scan, string qualifiedId, int minQuality = 0) =>
+        WhereIs(scan.Where(f => f.Item.QualifiedItemId == qualifiedId && f.Item.Quality >= minQuality).ToList());
+
+    public static string? WhereIs(List<FoundItem> hits)
     {
-        var hits = scan.Where(f => f.Item.QualifiedItemId == qualifiedId && f.Item.Quality >= minQuality).ToList();
         if (hits.Count == 0)
             return null;
         FoundItem best = hits.FirstOrDefault(h => h.Place == "backpack")

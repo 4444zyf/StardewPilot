@@ -10,12 +10,17 @@ internal static class MainThread
     private static readonly ConcurrentQueue<Action> Queue = new();
 
     /// <summary>Queue a function to run on the next update tick and get its result.</summary>
-    public static Task<T> Run<T>(Func<T> work)
+    public static Task<T> Run<T>(Func<T> work, long? deadlineUnixMs = null)
     {
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         Queue.Enqueue(() =>
         {
-            try { tcs.SetResult(work()); }
+            try
+            {
+                if (deadlineUnixMs is long deadline && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= deadline)
+                    throw new QueuedToolExpiredException();
+                tcs.SetResult(work());
+            }
             catch (Exception ex) { tcs.SetException(ex); }
         });
         return tcs.Task;
@@ -28,4 +33,9 @@ internal static class MainThread
         for (int i = 0; i < 32 && Queue.TryDequeue(out Action? action); i++)
             action();
     }
+}
+
+internal sealed class QueuedToolExpiredException : TimeoutException
+{
+    public QueuedToolExpiredException() : base("The tool call expired before the game could run it.") { }
 }

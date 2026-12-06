@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using StardewValley;
+using StardewValley.Menus;
 using StardewValley.Locations;
 
 namespace StardewPilot.Guide;
@@ -9,6 +10,9 @@ namespace StardewPilot.Guide;
 /// <summary>Answers "is this item still needed for a Community Center bundle the farmer can see?"</summary>
 internal static class BundleHelper
 {
+    // This constructor doesn't load the bundle UI or textures. The matcher only uses the supplied ingredient.
+    private static readonly Bundle Matcher = new("", "", new List<BundleIngredientDescription>(), Array.Empty<bool>());
+
     /// <summary>Whether the farmer can see bundles at all (and has not chosen Joja).</summary>
     public static bool BundlesVisible()
     {
@@ -32,57 +36,66 @@ internal static class BundleHelper
     }
 
     /// <summary>The display name of an unfinished bundle that still needs this item, or null.</summary>
-    public static string? BundleNeeding(Item item)
-    {
-        if (!BundlesVisible() || item.TypeDefinitionId != "(O)")
-            return null;
+    public static string? BundleNeeding(Item item, bool includeUndiscovered = false) =>
+        EmptySlots(includeUndiscovered).FirstOrDefault(need => need.Matches(item))?.Bundle;
 
-        var cc = Game1.RequireLocation<CommunityCenter>("CommunityCenter");
-        var state = Game1.netWorldState.Value.Bundles;
-        foreach (var pair in Game1.netWorldState.Value.BundleData)
-        {
-            string[] keyParts = pair.Key.Split('/');
-            if (keyParts.Length < 2 || !int.TryParse(keyParts[1], out int index) || cc.isBundleComplete(index))
-                continue;
-            string[] fields = pair.Value.Split('/');
-            if (fields.Length < 3)
-                continue;
-            string[] items = fields[2].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            bool[] done = state.TryGetValue(index, out bool[]? arr) ? arr : Array.Empty<bool>();
-            for (int i = 0; i + 2 < items.Length; i += 3)
-            {
-                int slot = i / 3;
-                if (slot < done.Length && done[slot])
-                    continue;
-                int minQuality = int.TryParse(items[i + 2], out int q) ? q : 0;
-                if (items[i] == item.ItemId && item.Quality >= minQuality)
-                    return fields.Length > 6 && fields[6].Length > 0 ? fields[6] : fields[0];
-            }
-        }
-        return null;
+    public static string IngredientName(string rawId, BundleIngredientDescription ingredient)
+    {
+        if (ingredient.category is not { } category)
+            return ItemRegistry.GetDataOrErrorItem(rawId).DisplayName;
+
+        string name = StardewValley.Object.GetCategoryDisplayName(category);
+        return string.IsNullOrEmpty(name) ? $"Category {category}" : name;
     }
 
     /// <summary>One item slot of an unfinished visible bundle that is still empty.</summary>
-    public sealed record Need(string QualifiedId, int Quantity, int MinQuality, string Bundle, string Room, int BundleIndex, int SlotsStillRequired);
+    public sealed record Need(string RawId, BundleIngredientDescription Ingredient, string Bundle, string Room, int BundleIndex, int SlotsStillRequired)
+    {
+        public string QualifiedId => ItemRegistry.QualifyItemId(this.RawId) ?? "(O)" + this.RawId;
+        public int Quantity => this.Ingredient.stack;
+        public int MinQuality => this.Ingredient.quality;
+        public bool Matches(Item item) => Matcher.IsValidItemForThisIngredientDescription(item, this.Ingredient);
+        public string DisplayName => IngredientName(this.RawId, this.Ingredient);
+    }
 
     /// <summary>
     /// Every empty item slot of the unfinished bundles the farmer can see. Gold slots (id -1) are left out.
     /// SlotsStillRequired is how many more slots the bundle needs, which can be fewer than its empty slots.
     /// </summary>
-    public static List<Need> MissingNeeds()
+    public static List<Need> MissingNeeds() => EmptySlots(includeUndiscovered: false).ToList();
+
+    public sealed record BundleStatus(int Index, string Name, string Room, int Area, bool Complete,
+        int Gold, List<Need> Needs);
+
+    public static int RoomNumber(string room)
     {
-        var needs = new List<Need>();
-        if (!BundlesVisible())
-            return needs;
-        var cc = Game1.RequireLocation<CommunityCenter>("CommunityCenter");
+        int number = CommunityCenter.getAreaNumberFromName(room);
+        if (number >= 0)
+            return number;
+        return Enumerable.Range(0, 6).FirstOrDefault(area =>
+            string.Equals(room, CommunityCenter.getAreaNameFromNumber(area), StringComparison.OrdinalIgnoreCase)
+            || string.Equals(room, CommunityCenter.getAreaDisplayNameFromNumber(area), StringComparison.OrdinalIgnoreCase), -1);
+    }
+
+    public static List<BundleStatus> Status() => ReadBundles().Where(bundle => bundle.Area is >= 0 and < 6).ToList();
+
+    private static IEnumerable<Need> EmptySlots(bool includeUndiscovered)
+    {
+        if ((!includeUndiscovered && !BundlesVisible()) || Game1.MasterPlayer.mailReceived.Contains("JojaMember"))
+            yield break;
+        foreach (BundleStatus bundle in ReadBundles())
+            if (includeUndiscovered || bundle.Area != 6)
+                foreach (Need need in bundle.Needs)
+                    yield return need;
+    }
+
+    private static IEnumerable<BundleStatus> ReadBundles()
+    {
         var state = Game1.netWorldState.Value.Bundles;
         foreach (var pair in Game1.netWorldState.Value.BundleData)
         {
             string[] keyParts = pair.Key.Split('/');
-            if (keyParts.Length < 2 || !int.TryParse(keyParts[1], out int index) || cc.isBundleComplete(index))
-                continue;
-            // The Missing Bundle in the abandoned JojaMart only opens after the Community Center is finished.
-            if (keyParts[0] == "Abandoned Joja Mart")
+            if (keyParts.Length < 2 || !int.TryParse(keyParts[1], out int index))
                 continue;
             string[] fields = pair.Value.Split('/');
             if (fields.Length < 3)
@@ -93,44 +106,59 @@ internal static class BundleHelper
             bool[] done = state.TryGetValue(index, out bool[]? arr) ? arr : Array.Empty<bool>();
             int filled = Enumerable.Range(0, slots).Count(i => i < done.Length && done[i]);
             int stillRequired = Math.Max(0, required - filled);
-            if (stillRequired == 0)
-                continue;
+            string room = keyParts[0];
             string name = fields.Length > 6 && fields[6].Length > 0 ? fields[6] : fields[0];
-            for (int slot = 0; slot < slots; slot++)
+            var needs = new List<Need>();
+            int gold = 0;
+            for (int slot = 0; slot < slots && stillRequired > 0; slot++)
             {
                 if (slot < done.Length && done[slot])
                     continue;
                 string id = items[slot * 3];
-                if (id == "-1")
-                    continue;
                 int qty = int.TryParse(items[slot * 3 + 1], out int q) ? q : 1;
+                if (id == "-1")
+                {
+                    gold = qty;
+                    continue;
+                }
                 int quality = int.TryParse(items[slot * 3 + 2], out int ql) ? ql : 0;
-                string qid = ItemRegistry.QualifyItemId(id) ?? "(O)" + id;
-                needs.Add(new Need(qid, qty, quality, name, keyParts[0], index, stillRequired));
+                var ingredient = new BundleIngredientDescription(id, qty, quality, completed: false);
+                needs.Add(new Need(id, ingredient, name, room, index, stillRequired));
             }
+            yield return new BundleStatus(index, name, room, CommunityCenter.getAreaNumberFromName(room),
+                stillRequired == 0, gold, needs);
         }
-        return needs;
     }
 
     /// <summary>
     /// How many of an item are spare after the visible bundles take what they still need. Bundle slots that need the
     /// best quality are filled first, each with the lowest quality that is good enough, so nothing is held back twice.
     /// </summary>
-    public static int Spare(List<Need> needs, string qualifiedId, IEnumerable<(int quality, int count)> owned)
+    public static int Spare(List<Need> needs, IEnumerable<Item> owned)
     {
-        var left = owned.GroupBy(o => o.quality).ToDictionary(g => g.Key, g => g.Sum(o => o.count));
-        foreach (Need need in needs.Where(n => n.QualifiedId == qualifiedId).OrderByDescending(n => n.MinQuality))
+        Item[] stacks = owned.ToArray();
+        return stacks.Sum(item => item.Stack) - Reserve(needs, stacks).Values.Sum();
+    }
+
+    public static Dictionary<Item, int> Reserve(IEnumerable<Need> needs, IEnumerable<Item> owned)
+    {
+        Item[] stacks = owned.OrderBy(item => item.Quality).ToArray();
+        var reserved = new Dictionary<Item, int>(ReferenceEqualityComparer.Instance);
+        foreach (Need need in needs.OrderByDescending(n => n.MinQuality))
         {
             int want = need.Quantity;
-            foreach (int quality in left.Keys.Where(q => q >= need.MinQuality).OrderBy(q => q).ToList())
+            foreach (Item item in stacks)
             {
-                int take = Math.Min(want, left[quality]);
-                left[quality] -= take;
-                want -= take;
                 if (want == 0)
                     break;
+                int kept = reserved.GetValueOrDefault(item);
+                if (item.Stack <= kept || !need.Matches(item))
+                    continue;
+                int take = Math.Min(want, item.Stack - kept);
+                reserved[item] = kept + take;
+                want -= take;
             }
         }
-        return left.Values.Sum();
+        return reserved;
     }
 }

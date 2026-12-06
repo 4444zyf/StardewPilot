@@ -5,6 +5,6 @@
   "Description": "Agent copilot bridge: exposes game state and actions to a local pi agent over a token-protected WebSocket.",
   "UniqueID": "4444zyf.StardewPilot",
   "EntryDll": "StardewPilot.dll",
-  "MinimumApiVersion": "4.0.0",
-  "UpdateKeys": []
+  "MinimumApiVersion": "4.5.0",
+  "UpdateKeys": [ "GitHub:4444zyf/StardewPilot" ]
 }

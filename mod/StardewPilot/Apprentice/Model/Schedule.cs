@@ -43,6 +43,7 @@ public sealed class RunRecord
 {
     public string Date = "";
     public Dictionary<string, RoutineRun> Runs = new();
+    private readonly HashSet<string> automaticAttempts = new(StringComparer.Ordinal);
 
     /// <summary>Per routine: how its last scheduled run ended ("step 2: reason"), to keep a repeated failure quiet. Kept across days.</summary>
     public Dictionary<string, string> LastStop = new();
@@ -55,6 +56,7 @@ public sealed class RunRecord
         bool had = this.Runs.Count > 0 || this.Date.Length > 0;
         this.Date = date;
         this.Runs.Clear();
+        this.automaticAttempts.Clear();
         return had;
     }
 
@@ -81,6 +83,10 @@ public sealed class RunRecord
     }
 
     public bool RanToday(string name) => this.Runs.TryGetValue(name, out RoutineRun? r) && r.Done;
+
+    public void RecordAutomaticAttempt(string name) => this.automaticAttempts.Add(name);
+
+    public bool AttemptedAutomatically(string name) => this.automaticAttempts.Contains(name);
 }
 
 public static class RoutineSchedule
@@ -189,6 +195,9 @@ public static class RoutineSchedule
             .Where(r => r.When is { } w && Today(w, date, weekday, rain) && InWindow(w, now) && !record.RanToday(r.Name) && inEffect(r))
             .OrderBy(r => r.When!.At).ThenBy(r => r.Name, StringComparer.Ordinal)
             .ToList();
+
+    public static Routine? NextAutomatic(IEnumerable<Routine> due, RunRecord record) =>
+        due.FirstOrDefault(r => r.When?.Start == Self && !record.AttemptedAutomatically(r.Name));
 
     /// <summary>"every morning", "at 4pm on Fridays", "every morning when it rains", "at 9am on Mondays and Thursdays when it does not rain", in the player's language.</summary>
     public static string Words(RoutineWhen w)

@@ -4,6 +4,7 @@ using System.Linq;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
+using StardewPilot.Memory;
 using StardewValley;
 using StardewValley.BellsAndWhistles;
 using StardewValley.Menus;
@@ -13,14 +14,18 @@ namespace StardewPilot.Guide;
 /// <summary>The private copilot chat window. Other players never see it.</summary>
 internal sealed class ChatOverlayMenu : IClickableMenu
 {
+    private const int CampaignButtonId = 1;
     private readonly Action<string> send;
     private readonly TextBox input;
+    private readonly Func<CampaignView[]> campaigns;
+    private readonly ClickableComponent campaignButton = new(Rectangle.Empty, "Campaigns") { myID = CampaignButtonId };
     private int scrollLines;
 
-    public ChatOverlayMenu(Action<string> send)
+    public ChatOverlayMenu(Action<string> send, Func<CampaignView[]> campaigns)
         : base(0, 0, 0, 0, showUpperRightCloseButton: true)
     {
         this.send = send;
+        this.campaigns = campaigns;
         this.input = new TextBox(Game1.content.Load<Texture2D>("LooseSprites\\textBox"), null, Game1.smallFont, Game1.textColor)
         {
             textLimit = 300,
@@ -42,6 +47,28 @@ internal sealed class ChatOverlayMenu : IClickableMenu
         this.input.Y = this.yPositionOnScreen + this.height - 80;
         this.input.Width = this.width - 64;
         this.initializeUpperRightCloseButton();
+        this.upperRightCloseButton.myID = upperRightCloseButton_ID;
+        this.upperRightCloseButton.leftNeighborID = CampaignButtonId;
+        this.upperRightCloseButton.downNeighborID = CampaignButtonId;
+        this.campaignButton.upNeighborID = upperRightCloseButton_ID;
+        this.campaignButton.rightNeighborID = upperRightCloseButton_ID;
+        int labelWidth = (int)Game1.smallFont.MeasureString(I18n.Get("campaign.board")).X;
+        this.campaignButton.bounds = new Rectangle(this.xPositionOnScreen + 32, this.yPositionOnScreen + 67, labelWidth + 20, 38);
+        this.populateClickableComponentList();
+        if (Game1.options.SnappyMenus)
+            this.snapToDefaultClickableComponent();
+    }
+
+    public override void populateClickableComponentList()
+    {
+        base.populateClickableComponentList();
+        this.allClickableComponents.Add(this.campaignButton);
+    }
+
+    public override void snapToDefaultClickableComponent()
+    {
+        this.currentlySnappedComponent = this.campaignButton;
+        this.snapCursorToCurrentSnappedComponent();
     }
 
     public override void gameWindowSizeChanged(Rectangle oldBounds, Rectangle newBounds) => this.Layout();
@@ -61,6 +88,8 @@ internal sealed class ChatOverlayMenu : IClickableMenu
         // Typing goes to the text box; only Escape closes. This stops letters like E from closing the window.
         if (key == Keys.Escape)
             this.exitThisMenu();
+        else if (Game1.options.SnappyMenus)
+            this.applyMovementKey(key);
     }
 
     public override void receiveScrollWheelAction(int direction)
@@ -70,8 +99,20 @@ internal sealed class ChatOverlayMenu : IClickableMenu
 
     public override void receiveLeftClick(int x, int y, bool playSound = true)
     {
+        if (this.campaignButton.containsPoint(x, y))
+        {
+            this.input.Selected = false;
+            Game1.activeClickableMenu = new CampaignBoardMenu(this.campaigns(), () =>
+            {
+                this.Layout();
+                Game1.activeClickableMenu = this;
+                this.input.Selected = true;
+            });
+            return;
+        }
         base.receiveLeftClick(x, y, playSound);
-        this.input.Selected = true;
+        if (Game1.activeClickableMenu == this)
+            this.input.Selected = true;
     }
 
     protected override void cleanupBeforeExit()
@@ -94,10 +135,14 @@ internal sealed class ChatOverlayMenu : IClickableMenu
 
         SpriteText.drawStringHorizontallyCenteredAt(b, "StardewPilot", this.xPositionOnScreen + this.width / 2, this.yPositionOnScreen + 24);
 
+        var button = this.campaignButton.bounds;
+        drawTextureBox(b, button.X, button.Y, button.Width, button.Height, Color.White);
+        b.DrawString(Game1.smallFont, I18n.Get("campaign.board"), new Vector2(button.X + 10, button.Y + 5), Game1.textColor);
+
         // Conversation, newest at the bottom.
         int left = this.xPositionOnScreen + 36;
         int textWidth = this.width - 72;
-        int top = this.yPositionOnScreen + 80;
+        int top = this.yPositionOnScreen + 116;
         int bottom = this.input.Y - 44;
         int lineHeight = (int)Game1.smallFont.MeasureString("Ag").Y;
 

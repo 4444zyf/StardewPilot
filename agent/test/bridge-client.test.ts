@@ -52,3 +52,19 @@ test("requests time out", async () => {
 	const client = new BridgeClient(new SilentTransport(), 20);
 	await assert.rejects(client.request("tools/list"), /did not answer/);
 });
+
+test("tool calls send deadlines using their actual bridge timeout", async () => {
+	const transport = new ReplayTransport();
+	const client = new BridgeClient(transport, 120_000);
+	const readStartedAt = Date.now();
+	await client.callTool("get_status", {});
+	const readDeadline = transport.sent[0].params.deadlineUnixMs;
+	assert.ok(readDeadline >= readStartedAt + 120_000 && readDeadline <= Date.now() + 120_000);
+
+	const timeoutMs = 1_200_000;
+	const actionStartedAt = Date.now();
+	await client.callTool("get_status", {}, timeoutMs, "Y2-winter-28");
+	const action = transport.sent[1].params;
+	assert.equal(action.date, "Y2-winter-28");
+	assert.ok(action.deadlineUnixMs >= actionStartedAt + timeoutMs && action.deadlineUnixMs <= Date.now() + timeoutMs);
+});

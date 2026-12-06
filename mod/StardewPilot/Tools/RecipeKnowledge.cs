@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
+using StardewPilot.Autopilot;
 using StardewValley;
 using StardewValley.Objects;
 
@@ -21,7 +22,7 @@ internal static class RecipeKnowledge
         Name = "get_recipes",
         Description =
             "Cooking and crafting recipes from the game's data: ingredients, what it makes, whether the farmer knows it, how it is learned, " +
-            "and how many can be made right now (the game's own count; cooking also counts the kitchen fridge). By default only known recipes are " +
+            "and how many batches can be made (the game’s count: cooking includes kitchen fridges, crafting includes eligible Farm map chests in single-player). By default only known recipes are " +
             "listed; filter 'all' includes unknown ones (spoilers: follow the spoiler rule). Give 'recipe' for one recipe.",
         InputSchema = Schema.Object(
             ("kind", Schema.Enum("cooking or crafting. Default both.", "cooking", "crafting"), false),
@@ -37,6 +38,7 @@ internal static class RecipeKnowledge
         string? one = args.Str("recipe");
 
         List<Item> fridge = KitchenItems();
+        List<Item> farmChests = kind == "cooking" ? new() : Crafting.FarmChestItems();
         var rows = new List<object>();
         int matched = 0;
         foreach (bool cooking in new[] { true, false })
@@ -53,7 +55,7 @@ internal static class RecipeKnowledge
                 if (one != null && !key.Equals(one, StringComparison.OrdinalIgnoreCase) && !recipe.DisplayName.Equals(one, StringComparison.OrdinalIgnoreCase))
                     continue;
                 bool isKnown = known.ContainsKey(key);
-                int canMake = recipe.getCraftableCount(cooking ? fridge : new List<Item>());
+                int canMake = recipe.getCraftableCount(cooking ? fridge : farmChests);
                 if (one == null && (filter == "known" && !isKnown || filter == "canMakeNow" && (!isKnown || canMake <= 0)))
                     continue;
                 matched++;
@@ -68,8 +70,7 @@ internal static class RecipeKnowledge
         {
             recipes = rows,
             more = matched > rows.Count ? $"{matched - rows.Count} more not shown; ask for one kind or one recipe." : null,
-            how = "Ingredients, known: raw game data and the farmer's records. canMakeNow: the game's own count " +
-                  "(crafting: backpack only, as in the game menu; cooking: backpack plus the kitchen fridges). learnedBy: from the recipe data.",
+            how = I18n.Get("planner.recipe-count-how"),
         };
     }
 

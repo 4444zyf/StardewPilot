@@ -18,14 +18,16 @@ public static class I18n
     public static string Get(string key, object? tokens = null) => Lookup(key, tokens);
 
     /// <summary>"a", "a and b", "a, b and c" in the player's language.</summary>
-    public static string List(IEnumerable<string> items)
+    public static string List(IEnumerable<string> items) => List(items, Get);
+
+    internal static string List(IEnumerable<string> items, Func<string, object?, string> translate)
     {
         var all = items.ToList();
         if (all.Count == 0)
             return "";
         if (all.Count == 1)
             return all[0];
-        string head = string.Join(Get("list.separator"), all.Take(all.Count - 1));
-        return Get("list.and", new { first = head, last = all[^1] });
+        string head = string.Join(translate("list.separator", null), all.Take(all.Count - 1));
+        return translate("list.and", new { first = head, last = all[^1] });
     }
 }

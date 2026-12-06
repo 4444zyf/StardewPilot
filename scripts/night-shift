@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+entry="$(cd -- "$(dirname -- "$0")/night" && pwd -P)/shift.mjs"
+exec node "$entry" "$@"

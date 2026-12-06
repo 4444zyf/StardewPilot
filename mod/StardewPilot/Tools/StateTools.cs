@@ -13,6 +13,7 @@ using StardewValley.Menus;
 using StardewValley.Objects;
 using StardewValley.Quests;
 using StardewValley.TerrainFeatures;
+using StardewPilot.Guide;
 using SObject = StardewValley.Object;
 
 namespace StardewPilot.Tools;
@@ -496,6 +497,20 @@ internal static class StateTools
     private static Dictionary<string, string>? internalIndex;
 
     /// <summary>Find a qualified item id from a name or id. Display names win over internal names; plain objects (O) win over other types.</summary>
+    /// <summary>
+    /// Whether a backpack or chest item is the one asked for: its id, or for a plain name any item shown or known by that
+    /// name (two items are called "Egg", white and brown; a name finds both). A qualified id like (O)180 finds only itself.
+    /// </summary>
+    public static bool SameItem(Item? item, string qid, string query)
+    {
+        if (item == null)
+            return false;
+        if (item.QualifiedItemId == qid)
+            return true;
+        query = query.Trim();
+        return !query.StartsWith("(") && (item.DisplayName.Equals(query, StringComparison.OrdinalIgnoreCase) || item.Name.Equals(query, StringComparison.OrdinalIgnoreCase));
+    }
+
     public static string? FindItemId(string query)
     {
         query = query.Trim();
@@ -643,7 +658,7 @@ internal static class StateTools
                 int quality = int.TryParse(itemFields[i * 3 + 2], out int ql) ? ql : 0;
                 string label = id == "-1"
                     ? $"{qty}g"
-                    : $"{ItemRegistry.GetDataOrErrorItem(id).DisplayName} x{qty}{QualityLabel(quality)}";
+                    : $"{BundleHelper.IngredientName(id, new BundleIngredientDescription(id, qty, quality, completed: false))} x{qty}{QualityLabel(quality)}";
                 (i < done.Length && done[i] ? given : needed).Add(label);
             }
 
@@ -686,9 +701,16 @@ internal static class StateTools
         GameLocation? loc = Game1.getLocationFromName(name);
         if (loc == null)
         {
-            // Accept display names too.
-            loc = Game1.locations.FirstOrDefault(l => l.DisplayName.Equals(name, StringComparison.OrdinalIgnoreCase));
+            // Accept display names too, and either kind of name with its spaces, apostrophes or case changed
+            // ("CindersapForest", "pierres general store").
+            static string Squash(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+            string want = Squash(name);
+            loc = Game1.locations.FirstOrDefault(l => l.DisplayName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                ?? Game1.locations.FirstOrDefault(l => Squash(l.Name) == want || Squash(l.DisplayName) == want);
         }
+        // On Night Market days the beach is a separate map (BeachNightMarket): the beach the farmer can walk to today.
+        if (loc?.Name == "Beach" && Utility.IsPassiveFestivalDay("NightMarket") && Game1.getLocationFromName("BeachNightMarket") is { } market)
+            loc = market;
         return loc ?? throw new ToolError($"No map named '{name}'. Use names like Farm, FarmHouse, Town, SeedShop, Beach, Forest, Mountain.");
     }
 

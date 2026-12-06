@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -120,7 +121,7 @@ internal sealed class RoutineScheduler
     {
         if (!this.cacheLoaded)
             this.Refresh();
-        if (this.selfPlay.Enabled || !this.config().Routines.StartThemselves)
+        if (this.selfPlay.Enabled || !this.config().Routines.StartThemselves || HolidayRules.BlocksScheduledRoutines(this.config().Holiday?.Status))
             return new();
         string date = MemoryStore.DateKey();
         bool rain = Game1.getFarm().IsRainingHere();
@@ -217,7 +218,7 @@ internal sealed class RoutineScheduler
 
         bool rain = Game1.getFarm().IsRainingHere();
         string weekday = HabitFinder.Weekdays[(Game1.dayOfMonth - 1) % 7];
-        bool fullSelfPlay = this.config().Autopilot.FullSelfPlay;
+        bool fullSelfPlay = Confirm.IsFullSelfPlay(this.config());
         List<Routine> due = RoutineSchedule.Due(this.cache, MemoryStore.DateKey(), weekday, rain, Game1.timeOfDay, this.routines.Record,
             r => this.inEffect.Contains(r.Name) && !(fullSelfPlay && RoutineRules.NeedsAsking(r)));
         if (due.Count == 0)
@@ -226,9 +227,9 @@ internal sealed class RoutineScheduler
             return;
         }
         // A by-itself routine goes first while it may start; otherwise the earliest offer.
-        bool byItself = this.ByItselfConditions();
-        this.offered = (byItself ? due.FirstOrDefault(r => r.When!.Start == RoutineSchedule.Self) : null) ?? due[0];
-        if (this.offered.When!.Start != RoutineSchedule.Self || !byItself)
+        Routine? automatic = this.ByItselfConditions() ? RoutineSchedule.NextAutomatic(due, this.routines.Record) : null;
+        this.offered = automatic ?? due[0];
+        if (automatic == null)
         {
             this.count = CountTicks;
             return;
@@ -239,13 +240,15 @@ internal sealed class RoutineScheduler
         if (--this.count > 0)
             return;
         this.count = CountTicks;
-        this.Start(this.offered, byItself: true);
+        this.Start(automatic, byItself: true);
     }
 
     /// <summary>When an offer may show at all.</summary>
     private bool ShowConditions()
     {
-        if (!this.config().Routines.StartThemselves || !this.runner.Enabled || this.runner.IsRunning || AgentState.Busy)
+        ModConfig cfg = this.config();
+        if (!cfg.Routines.StartThemselves || HolidayRules.BlocksScheduledRoutines(cfg.Holiday?.Status)
+            || !this.runner.Enabled || this.runner.IsRunning || AgentState.Busy)
             return false;
         if (!Context.CanPlayerMove || Game1.eventUp || Game1.isFestival() || Game1.currentMinigame != null || Game1.activeClickableMenu != null)
             return false;
@@ -254,7 +257,7 @@ internal sealed class RoutineScheduler
         if (Game1.currentLocation is MineShaft or VolcanoDungeon)
             return false;
         // run_routine's own refusal: not in the hour before work stops.
-        return Game1.timeOfDay < this.config().Autopilot.StopWorkAt - 100;
+        return Game1.timeOfDay < cfg.Autopilot.StopWorkAt - 100;
     }
 
     /// <summary>When a by-itself routine may count down: untouched since waking, at home or on the farm, no festival today, the game running.</summary>
@@ -285,11 +288,18 @@ internal sealed class RoutineScheduler
     {
         string name = r.Name;
         this.chain = false;
+        if (byItself)
+            this.routines.Record.RecordAutomaticAttempt(name);
+        Task<JobResult> job = this.runner.Start("run_routine", ctx => this.routines.Run(ctx, name, byItself), new JObject { ["name"] = name });
+        if (job.IsCompletedSuccessfully)
+        {
+            this.monitor.Log($"Routines: could not start \"{name}\": {job.Result.Summary}", LogLevel.Debug);
+            return;
+        }
         this.started = (name, byItself);
         this.monitor.Log($"Routines: starting \"{name}\" ({(byItself ? "by itself" : "from the offer")}).", LogLevel.Debug);
         if (byItself)
             this.Say(I18n.Get("routine.started-by-itself", new { name }), toast: true);
-        _ = this.runner.Start("run_routine", ctx => this.routines.Run(ctx, name, byItself), new JObject { ["name"] = name });
     }
 
     /// <summary>Any job ended (also the steps' parent): note when, and report a run the scheduler started.</summary>

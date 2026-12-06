@@ -1,0 +1,1 @@
+{ "Name": "StardewPilot TestKit", "Author": "dev", "Version": "0.0.1", "Description": "Dev-only fixtures. Not shipped.", "UniqueID": "dev.StardewPilotTestKit", "EntryDll": "StardewPilotTestKit.dll", "MinimumApiVersion": "4.0.0" }

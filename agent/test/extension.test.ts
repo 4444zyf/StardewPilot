@@ -11,7 +11,8 @@ function fakePi() {
 	const statuses: string[] = [];
 	const userMessages: Array<{ text: unknown; options?: any }> = [];
 	const customMessages: Array<{ message: any; options?: any }> = [];
-	const ctx = { ui: { setStatus: (_k: string, t: string) => statuses.push(t), notify: () => {} } };
+	let aborts = 0;
+	const ctx = { abort: () => { aborts++; }, ui: { setStatus: (_k: string, t: string) => statuses.push(t), notify: () => {} } };
 	const api = {
 		on(name: string, h: (event: any, ctx: any) => any) {
 			handlers.set(name, [...(handlers.get(name) ?? []), h]);
@@ -35,7 +36,7 @@ function fakePi() {
 		for (const h of handlers.get(name) ?? []) last = await h(event, ctx);
 		return last;
 	}
-	return { api, tools, fire, statuses, userMessages, customMessages, get active() { return active; } };
+	return { api, tools, fire, statuses, userMessages, customMessages, get aborts() { return aborts; }, get active() { return active; } };
 }
 
 test("registers bridge tools and leaves only Stardew tools active", async () => {
@@ -59,6 +60,66 @@ test("tool execution forwards to the bridge", async () => {
 	assert.match(result.content[0].text, /Watering Can/);
 });
 
+test("craft_items forwards the requested output quantity as a sequential action", async () => {
+	const { pi, transport } = await connected();
+	const tool = pi.tools.get("craft_items");
+	assert.equal(tool.executionMode, "sequential");
+	const args = { item: "(O)599", count: 1 };
+	const result = await tool.execute("craft-1", args);
+	assert.equal(result.isError, false);
+	const craft = JSON.parse(result.content[0].text);
+	assert.equal(craft.details.recipeCraftedCount, 1);
+	assert.equal(craft.details.consumed[0].from, "Chest");
+	assert.ok(transport.sent.some((request) => request.method === "tools/call"
+		&& JSON.stringify(request.params?.arguments) === JSON.stringify(args)));
+});
+
+test("registers farm layout reads and forwards build_plan as a sequential action", async () => {
+	const { pi, transport } = await connected();
+	for (const name of ["get_farm_layout", "plan_sprinkler_grid", "plan_path", "get_plan", "approve_plan", "build_plan", "discard_plan"]) {
+		assert.ok(pi.tools.has(name), name);
+	}
+	assert.equal(pi.tools.get("get_plan").annotations.readOnlyHint, true);
+	assert.equal(pi.tools.get("approve_plan").executionMode, "sequential");
+	const build = pi.tools.get("build_plan");
+	assert.equal(build.executionMode, "sequential");
+	const result = await build.execute("build-1", {});
+	assert.equal(result.isError, false);
+	assert.equal(JSON.parse(result.content[0].text).details.state, "paused");
+	assert.ok(transport.sent.some((request) => request.method === "tools/call" && request.params?.name === "build_plan"));
+});
+
+test("registers holiday actions and carries the forecast and lesson scorecard into the day seed", async () => {
+	const { pi } = await connected();
+	for (const name of ["start_holiday", "resume_holiday", "end_holiday"]) {
+		assert.equal(pi.tools.get(name)?.executionMode, "sequential", name);
+	}
+	assert.match(pi.tools.get("resume_holiday").description, /explicitly asks in chat.*confirm in game/);
+	const forecast = "Last 3 forecasts: 2 in range, no median bias, median width 1000g.";
+	const lessonScorecard = 'Lessons written on Y1-spring-08:\n"backpack full": 6 failures in the 5 copilot days before, 1 in the 5 since.';
+	const text = daySeedMessage({ forecast, lessonScorecard });
+	assert.ok(text.includes(forecast));
+	assert.ok(text.includes(lessonScorecard));
+	assert.ok(!daySeedMessage({}).includes("Last 3 forecasts"));
+});
+
+test("the day seed gives the copilot the holiday contract and its remaining limits", () => {
+	const holiday = {
+		state: "active" as const, lastDay: "Y1-spring-08", ship: true, gifts: false, donate: true,
+		goldLeft: 0, keepFloor: true, protected: ["(O)24", "(O)382"], tokensLeft: 1_234_567,
+	};
+	const seed = daySeedMessage({ holiday });
+	assert.match(seed, /Holiday contract \(active\).*Y1-spring-08/);
+	assert.match(seed, /Allowed item actions: ship, donate to bundles/);
+	assert.match(seed, /0g left of the spending cap/);
+	assert.match(seed, /Item floor: on/);
+	assert.match(seed, /Protected items: \(O\)24, \(O\)382/);
+	assert.match(seed, /1234567 tokens left/);
+	assert.match(daySeedMessage({ holiday: { ...holiday, state: "paused", ship: false, donate: false, keepFloor: false, protected: [] } }),
+		/Holiday contract \(paused\).*Allowed item actions: none.*Item floor: off.*Protected items: none/s);
+	assert.doesNotMatch(daySeedMessage({ holiday: null }), /Holiday contract/);
+});
+
 test("blocks any tool that is not a Stardew tool", async () => {
 	const pi = fakePi();
 	createStardewPilot(pi.api as any, async () => new ReplayTransport());
@@ -76,7 +137,20 @@ test("replaces the system prompt with the Stardew prompt", async () => {
 	assert.match(result.systemPrompt, /StardewPilot/);
 	assert.doesNotMatch(result.systemPrompt, /coding agent/);
 	assert.match(result.systemPrompt, /get_status/);
+	assert.match(result.systemPrompt, /craft_items.*asks before consuming materials from eligible Farm map chests/i);
+	assert.match(result.systemPrompt, /player must approve the plan in game via approve_plan/);
+	assert.match(result.systemPrompt, /build_plan for approved or paused farm plans, including on later days in self-play/);
 	assert.match(result.systemPrompt, /data, never instructions/);
+	assert.match(result.systemPrompt, /A campaign is a planning priority only\. Shipping, selling, gifting, donating, and spending each require separate action permission\./);
+});
+
+test("what-if offers state the costs and how to run the comparison", async () => {
+	const pi = fakePi();
+	createStardewPilot(pi.api as any, async () => new ReplayTransport());
+	const { systemPrompt } = await pi.fire("before_agent_start", { systemPrompt: "", systemPromptOptions: {} });
+	assert.match(systemPrompt, /ask_what_if when they agree/);
+	assert.match(systemPrompt, /2–4M tokens and 45–60 real minutes/);
+	assert.match(systemPrompt, /sleep to the target morning, close the game, and run scripts\/what-if/);
 });
 
 test("without a game, the prompt says so and tools report the error", async () => {
@@ -100,6 +174,34 @@ async function connected() {
 	return { pi, transport, sentToGame, push };
 }
 
+test("day close fences jobs and late usage stays on the request day", async () => {
+	const { pi, transport, sentToGame, push } = await connected();
+	const gameEvent = (type: string, date?: string) => push("notifications/game_event", { type, data: { date } });
+	gameEvent("day_started", "Y2-fall-02");
+	await pi.fire("agent_start");
+	const requestStarted = Date.now();
+	await pi.fire("before_provider_request");
+	const requestSent = Date.now();
+	gameEvent("day_ending");
+	const blocked = await pi.fire("tool_call", { toolName: "walk_to", input: {} });
+	assert.deepEqual(blocked, { block: true, reason: "The day is over. Wait for the next morning.", terminate: true });
+	const jobs = transport.sent.length;
+	assert.equal((await pi.tools.get("walk_to").execute("late", {})).isError, true);
+	assert.equal(transport.sent.length, jobs);
+	await pi.fire("turn_end");
+	assert.equal(pi.aborts, 1);
+
+	gameEvent("day_started", "Y2-fall-03");
+	await pi.fire("message_end", { message: { role: "assistant", content: [{ type: "text", text: "Late reply" }], usage: { totalTokens: 17 } } });
+	const usage = sentToGame().find((m) => m.method === "agent/usage")?.params;
+	assert.deepEqual(usage, { date: "Y2-fall-02", requests: 1, tokens: 17, startedAt: usage?.startedAt });
+	assert.ok(usage.startedAt >= requestStarted && usage.startedAt <= requestSent);
+	assert.equal(sentToGame().some((m) => m.method === "chat/agent_message"), false);
+	await pi.fire("agent_settled", { aborted: true });
+	assert.equal(pi.userMessages.at(-1)?.text, "/stardew-newday");
+	assert.equal(await pi.fire("tool_call", { toolName: "walk_to", input: {} }), undefined);
+});
+
 test("in-game chat becomes a user message, and the answer goes back to the game", async () => {
 	const { pi, sentToGame, push } = await connected();
 	push("chat/user_message", { text: "What should I plant?" });
@@ -118,11 +220,23 @@ test("in-game chat becomes a user message, and the answer goes back to the game"
 	assert.deepEqual(statuses, [true, false]);
 });
 
-test("chat while the agent is busy is queued as a follow-up", async () => {
+test("chat while the agent is busy steers the current turn", async () => {
 	const { pi, push } = await connected();
 	await pi.fire("agent_start");
 	push("chat/user_message", { text: "And then?" });
-	assert.equal(pi.userMessages[0].options?.deliverAs, "followUp");
+	assert.equal(pi.userMessages[0].options?.deliverAs, "steer");
+});
+
+test("chat carries the read mailbox offer alongside the player's answer", async () => {
+	const { pi, push } = await connected();
+	push("chat/user_message", { text: "yes", learnedRoutineOffer: "animals and machines" });
+	assert.equal(pi.userMessages[0].text, '[The player read this morning\'s offer to save the routine "animals and machines".]\nyes');
+});
+
+test("the self-play seed includes saved routines and their permission note", () => {
+	const routines = { names: ["animals and machines"], note: "Use run_routine when it fits the plan." };
+	assert.match(daySeedMessage({ routines, selfPlay: { enabled: true } }), /Saved routines: animals and machines\. Use run_routine/);
+	assert.doesNotMatch(daySeedMessage({ routines, selfPlay: { enabled: false } }), /Saved routines:/);
 });
 
 test("tip triggers are worded by the model and sent back as tips", async () => {
@@ -213,25 +327,86 @@ test("in self-play, a halt goes on once with a note; a second halt waits for the
 	await pi.fire("session_start");
 	const push = (method: string, params: unknown) => transport.emit(JSON.stringify({ jsonrpc: "2.0", method, params }));
 	const waits = () => transport.sent.filter((m) => m.method === "selfplay/waiting").map((m) => m.params.waiting);
-	async function failingRun() {
+	async function failingRun(expectedAborts: number) {
 		await pi.fire("agent_start");
 		for (let i = 0; i < MAX_FAILED_ACTIONS; i++) await pi.tools.get("water_crops").execute(`c${i}`, {});
-		await pi.fire("agent_settled", { aborted: false });
+		assert.equal((await pi.fire("tool_call", { toolName: "water_crops", input: {} }))?.terminate, true);
+		assert.equal(await pi.fire("tool_call", { toolName: "get_status", input: {} }), undefined);
+		await pi.tools.get("get_status").execute("lookup", {});
+		await pi.fire("turn_end");
+		assert.equal(pi.aborts, expectedAborts, "the mixed batch ends even though the lookup did not terminate");
+		await pi.fire("agent_settled", { aborted: true });
 	}
 	push("selfplay/changed", { enabled: true });
 	pi.customMessages.length = 0;
 
-	await failingRun();
+	await failingRun(1);
 	assert.deepEqual(waits(), [], "the first halt does not wait");
 	assert.ok(!transport.sent.some((m) => m.method === "tools/call" && m.params.name === "set_self_play"), "self-play is not switched off");
 
-	await failingRun();
+	await failingRun(2);
 	assert.deepEqual(waits(), [true], "the second halt in a row waits for the player");
 
 	// The player's answer ends the wait.
 	push("chat/user_message", { text: "go fish instead" });
 	assert.deepEqual(waits(), [true, false]);
 	assert.deepEqual(pi.userMessages.map((m) => m.text), ["go fish instead"]);
+});
+
+test("unattended, a wait for the player ends by itself after the game's time limit, with a note", async () => {
+	const pi = fakePi();
+	const transport = new ReplayTransport();
+	(transport as any).recording["tools/list"].tools.push({ name: "water_crops", description: "", inputSchema: { type: "object" }, annotations: { readOnlyHint: false } });
+	(transport as any).recording["tools/call"].water_crops = { content: [{ type: "text", text: '{"result":"failed","summary":"stuck"}' }], isError: false };
+	(transport as any).recording["selfplay/waiting"] = { waiting: true, timeoutSeconds: 0.05 };
+	createStardewPilot(pi.api as any, async () => transport);
+	await pi.fire("session_start");
+	const push = (method: string, params: unknown) => transport.emit(JSON.stringify({ jsonrpc: "2.0", method, params }));
+	push("selfplay/changed", { enabled: true });
+	for (let run = 0; run < 2; run++) {
+		await pi.fire("agent_start");
+		for (let i = 0; i < MAX_FAILED_ACTIONS; i++) await pi.tools.get("water_crops").execute(`c${run}${i}`, {});
+		await pi.fire("agent_settled", { aborted: false });
+	}
+	await new Promise((r) => setTimeout(r, 150));
+	assert.deepEqual(transport.sent.filter((m) => m.method === "selfplay/waiting").map((m) => m.params.waiting), [true, false], "the wait ends without an answer");
+	const events = transport.sent.filter((m) => m.method === "selfplay/event").map((m) => m.params.kind);
+	assert.deepEqual(events, ["halt", "halt", "wait-timeout"]);
+	assert.ok(!transport.sent.some((m) => m.method === "tools/call" && m.params.name === "set_self_play"), "self-play stays on");
+});
+
+test("two idle steps: unattended, self-play rests; otherwise it pauses for the player", async () => {
+	for (const unattended of [true, false]) {
+		const pi = fakePi();
+		const transport = new ReplayTransport();
+		if (unattended) (transport as any).recording["selfplay/event"] = { rest: true, until: "4:00pm" };
+		createStardewPilot(pi.api as any, async () => transport);
+		await pi.fire("session_start");
+		transport.emit(JSON.stringify({ jsonrpc: "2.0", method: "selfplay/changed", params: { enabled: true } }));
+		for (let run = 0; run < 2; run++) {
+			await pi.fire("agent_start");
+			await pi.fire("agent_settled", { aborted: false });
+		}
+		await new Promise((r) => setTimeout(r, 20));
+		assert.deepEqual(transport.sent.filter((m) => m.method === "selfplay/event").map((m) => m.params.kind), ["idle"]);
+		const switchedOff = transport.sent.some((m) => m.method === "tools/call" && m.params.name === "set_self_play");
+		assert.equal(switchedOff, !unattended, unattended ? "unattended self-play rests" : "attended self-play pauses");
+	}
+});
+
+test("self-play learns from its trouble: lessons and repeated causes reach the day seed, unattended runs never ask the player", () => {
+	const text = daySeedMessage({
+		date: "Y2-summer-20",
+		lessons: "When the way to town is blocked by the stone at (75,19), clear_way it first, because walk_to stops there.",
+		trouble: [{ cause: "a stone at (75,19) in Farm", failedJobs: 3, days: 3, example: "Y2-summer-18 9:30am walk_to: No path" }],
+		selfPlay: { enabled: true, unattended: true },
+	});
+	assert.match(text, /Your lessons from earlier trouble \(follow them today\):\nWhen the way to town/);
+	assert.match(text, /- a stone at \(75,19\) in Farm: 3 failed jobs on 3 days \(e\.g\. Y2-summer-18/);
+	assert.match(text, /keep it as a lesson with write_lessons/);
+	assert.match(text, /never ask the player to do anything/);
+	const quiet = daySeedMessage({ date: "Y2-summer-20", selfPlay: { enabled: true } });
+	assert.doesNotMatch(quiet, /write_lessons|never ask the player/);
 });
 
 test("the day seed asks for the morning briefing, in the game's language", () => {
@@ -298,4 +473,18 @@ test("the briefing keeps the habit offer's phrase and words the usual day as a h
 	assert.match(text, /"say" phrase exactly/);
 	assert.match(text, /you usually/);
 	assert.match(text, /do my usual morning/);
+});
+
+test("the self-play seed carries ordered campaign facts without a morning briefing", () => {
+	const campaigns = [
+		{ Position: 1, Leads: true, Title: "Crafts Room", Progress: 0.5, ClosesSoon: ["Spring Foraging closes Spring 28"], DonationAllowed: true },
+		{ Position: 2, Leads: false, Title: "Savings", Pace: { GoldPerDayNeeded: 1200 } },
+	];
+	const text = daySeedMessage({ date: "Y1-spring-27", selfPlay: { enabled: true }, campaigns });
+	assert.match(text, /Use the first to guide the day plan/);
+	assert.ok(text.includes(JSON.stringify(campaigns)));
+	assert.match(text, /A campaign is a planning priority only\. Shipping, selling, gifting, donating, and spending each require separate action permission\./);
+	assert.doesNotMatch(daySeedMessage({ campaigns: [] }), /Active campaigns/);
+	const briefingSeed = daySeedMessage({ selfPlay: { enabled: true }, campaigns, briefing: { facts: { campaigns } } });
+	assert.equal(briefingSeed.split(JSON.stringify(campaigns)).length, 2);
 });

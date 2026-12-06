@@ -21,20 +21,18 @@ internal static class StepRunner
         int start = Game1.timeOfDay;
         var stack = new Stack<IEnumerator>();
         JobResult? result = null;
-        JobResult Stopped(JobOutcome outcome, string why) => new(outcome, why, ctx.Report, ctx.Problems);
-
         try { stack.Push(build(ctx).GetEnumerator()); }
-        catch (JobStop stop) { result = Stopped(stop.Outcome, stop.Message); }
-        catch (ToolError err) { result = Stopped(JobOutcome.Failed, err.Message); }
+        catch (JobStop stop) { result = ctx.Result(stop.Outcome, stop.Message); }
+        catch (ToolError err) { result = ctx.Result(JobOutcome.Failed, err.Message); }
 
         // The step's own nested routines are run here rather than by the runner, so their stops are caught here too.
         while (result == null && stack.Count > 0)
         {
             bool more;
             try { more = stack.Peek().MoveNext(); }
-            catch (JobStop stop) { result = Stopped(stop.Outcome, stop.Message); break; }
-            catch (ToolError err) { result = Stopped(JobOutcome.Failed, err.Message); break; }
-            catch (Exception ex) { result = Stopped(JobOutcome.Failed, $"Internal error: {ex.Message}"); break; }
+            catch (JobStop stop) { result = ctx.Result(stop.Outcome, stop.Message); break; }
+            catch (ToolError err) { result = ctx.Result(JobOutcome.Failed, err.Message); break; }
+            catch (Exception ex) { result = ctx.Result(JobOutcome.Failed, $"Internal error: {ex.Message}"); break; }
             if (!more)
             {
                 stack.Pop();
@@ -48,8 +46,7 @@ internal static class StepRunner
             }
             yield return current;
         }
-        result ??= new JobResult(ctx.Problems.Count > 0 ? JobOutcome.Partial : JobOutcome.Done,
-            ctx.Problems.Count > 0 ? $"{name} finished with problems." : $"{name} finished.", ctx.Report, ctx.Problems);
+        result ??= ctx.Result(ctx.Problems.Count > 0 ? JobOutcome.Partial : JobOutcome.Done);
 
         // The clean-up the runner does when a job ends.
         Game1.player.controller = null;

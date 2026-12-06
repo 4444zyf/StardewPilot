@@ -64,6 +64,14 @@ A few ideas shape it:
 <img src="website/assets/shots/zh/chat-window.png" alt="The chat in Chinese" width="49%"> <img src="website/assets/shots/fr/chat-window.png" alt="The chat in French" width="49%">
 </p>
 
+### Campaigns
+
+Ask the copilot to track a long-term target. Try “finish the Crafts Room,” “reach six hearts with Leah by Winter 1,” or “save 100,000g by the end of Fall.” You can also track a skill level or a floor in the Mines. The first of up to three active campaigns leads the day plan.
+
+Open the private chat with <kbd>F8</kbd>, then select **Campaigns**. The board shows progress, up to three next steps, and approaching deadlines. The morning letter shows the leading campaign and any milestones. A campaign ends when it reaches its target.
+
+For a Community Center campaign, approve item donations in the game prompt if you want the copilot to hand them in. Vault payments follow the spend permission. Ask the copilot to list your campaigns or clear one at any time.
+
 ## <img src="website/assets/readme/book.svg" width="32" alt=""> How it works
 
 ```
@@ -160,7 +168,9 @@ Rule checks in the mod notice things worth saying, and the agent words each tip 
 
 ### Self-play
 
-Press <kbd>F10</kbd>, or ask "play by yourself, goal: earn 5,000g by summer". Without a goal the copilot follows a balanced first-year checklist. Each morning it writes a short plan for the day (shown in the chat; change it by telling the copilot), works through it, writes a summary at bedtime and goes to sleep. Moving, or pressing <kbd>F10</kbd> again, hands control back. A daily model budget (`SelfPlay.DailyRequestBudget`) caps the cost; when it runs out the copilot stops, and goes to bed if it is late.
+Press <kbd>F10</kbd>, or ask "play by yourself, goal: earn 5,000g by summer". Without a goal the copilot follows a balanced first-year checklist. Each morning it writes a short plan for the day (shown in the chat; change it by telling the copilot), works through it, writes a summary at bedtime and goes to sleep. Moving, or pressing <kbd>F10</kbd> again, hands control back. A daily model budget (`SelfPlay.DailyRequestBudget`) caps the cost; when it runs out, self-play rests for the rest of the day (the farmer still goes to bed at the stop time) and goes on the next morning.
+
+To let it play for days with nobody at the keyboard, set `SelfPlay.Unattended` and `Autopilot.FullSelfPlay` to `true`. The mod then answers the screens a player would: the shipping summary and level-ups at night (professions are chosen from a fixed table and named in the chat), dialogue, and skippable events. It goes on by itself when nobody answers, and self-play comes back on after the game is started again. Each self-played day leaves a record in the mod's data folder (`selfplay/<date>.json`): gold, requests, tokens, real minutes, halts, and everything the mod did for the absent player. The copilot learns from it: each morning it sees the causes that keep failing its jobs (the same tree in the way, a full backpack) and keeps its own short lessons (`lessons.md`, at most 12) that it follows and revises. Festival maps are left alone while the festival is set up, and, unattended, until it ends.
 
 ### Apprentice mode
 
@@ -221,14 +231,20 @@ In the mod's `config.json`:
 | `PauseWhileThinking` | `true` | Single-player: stop the clock while the agent thinks (not while it acts) |
 | `Autopilot.ToggleKey` | `F9` | Switches the autopilot off and on |
 | `Autopilot.StopWorkAt` | `2330` | Game time when work stops and the farmer goes to bed |
+| `Autopilot.MakeRoom` | `off`, or `store` in unattended self-play | On a full backpack, fishing, harvesting, foraging, and animal chores can take one storage trip if there is time to return. `store-and-ship` can ship leftovers with standing shipping permission and keeps bundle items. Set `off` to disable trips in unattended play |
 | `Autopilot.MinEnergy` | `10` | Tool use stops before energy drops below this |
 | `Autopilot.ConfirmSpendAbove` | `500` | Purchases above this ask first |
 | `Autopilot.AlwaysAllow` | all `false` | Standing permissions: `Ship`, `Sell`, `Spend`, `Gift`, `Trash` |
 | `Autopilot.FullSelfPlay` | `false` | No confirmations at all (other players' things in co-op still ask) |
+| `Autopilot.CutTreesInTheWay` | `true` | On your own farm, when wild trees close every way, walking cuts the fewest needed (never fruit or tapped trees) |
 | `SelfPlay.ToggleKey` | `F10` | Starts or stops self-play |
-| `SelfPlay.DailyRequestBudget` | `120` | Model requests per game day (0 for no limit) |
+| `SelfPlay.DailyRequestBudget` | `120` | Model requests per game day (0 for no limit). When it runs out, self-play rests until tomorrow |
 | `SelfPlay.DailyTokenBudget` | `0` | Model tokens per game day (0 for no limit) |
 | `SelfPlay.FollowMyHabits` | `true` | Self-play follows the habits the copilot learned by watching you |
+| `SelfPlay.Unattended` | `false` | Nobody at the keyboard: close the night screens, choose professions, click through dialogue and skippable events, stop waiting for an answer after `WaitForPlayerSeconds`, rest instead of stopping when there is nothing to do, and turn self-play back on after a restart. Use with `Autopilot.FullSelfPlay`, or shipping and buying count as "no" |
+| `SelfPlay.WaitForPlayerSeconds` | `90` | Unattended: how long self-play waits for an answer after getting stuck twice |
+| `SelfPlay.EarliestBedTime` | `1800` | With at least a quarter of the farmer’s energy left, the first two early bedtime requests are refused. In winter, the guard allows bed from 4pm if no outdoor farm crop needs water |
+| `SelfPlay.MorningLetter` | `true` | Put a letter with sales, purchases, and choices made for you in your mailbox after a day with self-play jobs |
 | `Apprentice.Enabled` | `true` | Keep a diary of what you do and learn your habits (files stay in the mod's data folder) |
 | `Routines.StartThemselves` | `true` | Offer scheduled routines when due, and let a 6am routine set to "by itself" start when you touch nothing after waking (schedules stay saved when off) |
 | `Routines.StartKey` | `F7` | Key or controller button that starts the routine on offer |
@@ -237,6 +253,10 @@ In the mod's `config.json`:
 | `Launcher.NodeCommand` | `node` | The Node.js executable that runs the wrapper |
 | `Launcher.PiCommand` | `pi` | The pi executable |
 | `Launcher.Model` | empty | Optional first model, for example `openai/gpt-5`. After that the settings page decides |
+
+In co-op, automatic storage uses eligible chests and fridges in your farmhouse or cabin. It can also use chests you own outside other players' homes. This rule applies to overflow too. The host skips unowned shared chests.
+
+In local split-screen, the copilot, self-play records, and morning letters are available on the primary screen only.
 
 ## <img src="website/assets/readme/parsnip.svg" width="32" alt=""> Tools
 
@@ -287,10 +307,11 @@ The agent's only tools come from the bridge. The knowledge tools answer from the
 | `plant_seeds` | Uses empty soil, or clears and tills new soil near the house, plants, then waters |
 | `collect_forage` | Picks up forage on a map |
 | `buy_items` | Walks to the shop and buys through the shop menu; respects opening hours |
+| `buy_backpack` | Buys the next backpack upgrade at Pierre’s during shop hours. Follows the usual spending permissions |
 | `ship_items` | Puts items in the shipping bin (asks first; keeps one of any bundle item) |
 | `store_in_chest`, `take_from_chest` | Moves items between the backpack and a chest; takes from fridges and the Junimo chest too, optionally by quality |
-| `put_things_away` | Puts the backpack away into your own chests, following how you already sort them |
-| `tend_animals` | Picks up eggs and grabber contents, puts out hay, pets the animals and the pet, milks or shears (not after 7pm) |
+| `put_things_away` | Puts the backpack away into your own chests, following how you already sort them. If matching chests have no room, uses the nearest owned chest with an open slot |
+| `tend_animals` | Picks up eggs and grabber contents, puts out hay, pets the animals and the pet, milks or shears, and stores spare hay in a silo with room (not after 7pm) |
 | `tend_machines` | Collects ready machine output on a map, and can refill one kind of machine with an item |
 | `talk_to`, `give_gift` | Talks to or gifts a villager (gifting asks first) |
 | `fish` | Finds open water, casts, strikes and plays the fishing minigame |
@@ -306,7 +327,7 @@ The agent's only tools come from the bridge. The knowledge tools answer from the
 
 </details>
 
-Memory and self-play: `read_memory`, `write_notes`, `write_day_plan`, `write_day_summary`, `set_self_play`.
+Memory and self-play tools include `read_memory`, `write_notes`, `write_lessons`, `write_day_plan`, `write_day_summary`, and `set_self_play`. The optional `letter` field on `write_day_summary` adds a short note to the next morning’s letter.
 
 ## <img src="website/assets/readme/sprout.svg" width="32" alt=""> Documentation
 
