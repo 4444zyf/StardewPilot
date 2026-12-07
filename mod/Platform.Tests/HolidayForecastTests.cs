@@ -107,14 +107,14 @@ internal static class HolidayForecastTests
             Locales(language =>
             {
                 string line = ForecastRules.LetterLine(scored[2], ForecastRules.Record(scored.Take(3))!);
-                Check(line.Contains("-2250") && line.Contains("250") && line.Contains("1000"), language);
+                Check(line.Contains((-2250).ToString("N0")) && line.Contains("250") && line.Contains(1000.ToString("N0")), language);
                 Check(ForecastRules.FitsLetter(line, new[] { "A short note" }), "fits");
                 Check(!ForecastRules.FitsLetter(line, new[] { new string('a', 630) }), "drop forecast first");
                 Check(ForecastRules.SeedLine(true, () => ForecastRules.Record(scored.Take(2))) == null, "two days stay out of seed");
                 string? seed = ForecastRules.SeedLine(true, () => ForecastRules.Record(scored.Take(3)));
                 Check(seed == ForecastRules.RecordLine(ForecastRules.Record(scored.Take(3))!), "three scored days enter seed");
                 var unevenWidths = ForecastRules.Record(new[] { scored[0], scored[1] with { Gold = new(-3000, -2500, -1999) } });
-                Check(unevenWidths is { MedianWidth: 1000.5 } && ForecastRules.RecordLine(unevenWidths).Contains("1001"), "whole gold in report");
+                Check(unevenWidths is { MedianWidth: 1000.5 } && ForecastRules.RecordLine(unevenWidths).Contains(1001.ToString("N0")), "whole gold in report");
             });
         });
         yield return ("forecast: feature switch ignores submissions and omits seed and morning letter lines", () =>
@@ -193,7 +193,7 @@ internal static class HolidayForecastTests
                 string[] lines = terms.Split('\n');
                 Check(lines.Length == 7 && lines[0].Contains(Date(false)) && lines[0].Contains("28") && lines[1].Contains(contract.Goal), language);
                 Check(lines[2].Contains(I18n.Get("ask.yes")) && lines[2].Contains(I18n.Get("ask.no")) && lines[2].Contains(2147483647.ToString("N0")), language);
-                Check(lines[3] == I18n.Get("holiday.floor-on") && lines[4].Contains("Coal ((O)382)") && lines[5].Contains(84000000.ToString("N0"))
+                Check(lines[3] == I18n.Get("holiday.floor-on") && lines[4].Contains("Coal") && !lines[4].Contains("(O)382") && lines[5].Contains(84000000.ToString("N0"))
                     && lines[6] == I18n.Get("holiday.instructions"), language);
                 var unrestricted = contract with { KeepFloor = false, Protected = Array.Empty<string>() };
                 string otherTerms = HolidayContractText.Terms(unrestricted, Date(false), _ => throw new Exception("no protected items"));

@@ -53,6 +53,8 @@ public sealed partial class ModEntry : Mod
 
     /// <summary>The copilot moved the farmer last (a job ended) and the player has not moved since.</summary>
     private bool copilotHasFarmer;
+    /// <summary>Nobody has pressed a key or clicked since the day began (or the save loaded): those minutes are idle, not hand play.</summary>
+    private bool untouchedSinceWaking = true;
 
     /// <summary>Today's end-of-day walk to bed was started already (it is started once a day at most).</summary>
     private bool endOfDayStarted;
@@ -151,7 +153,7 @@ public sealed partial class ModEntry : Mod
             this.UpdateTimelineThinking(entry.RealEnd);
         };
         this.apprentice.Watcher.ScheduledRunning = () => this.scheduler!.ScheduledRunning;
-        this.apprentice.Watcher.CopilotHasFarmer = () => this.copilotHasFarmer;
+        this.apprentice.Watcher.CopilotHasFarmer = () => this.copilotHasFarmer || this.untouchedSinceWaking;
         // Each step of a routine counts as its own job for the self-play log and the watcher.
         this.runner.StepFinished += (name, result) =>
         {
@@ -201,6 +203,7 @@ public sealed partial class ModEntry : Mod
         {
             if (Context.ScreenId != 0)
                 return;
+            this.untouchedSinceWaking = true;
             this.LoadHoliday();
             this.holidayMail!.WatchRecipient(Game1.player);
             this.morningLetter.WatchRecipient(Game1.player);
@@ -238,6 +241,7 @@ public sealed partial class ModEntry : Mod
                 return;
             this.tips.OnDayStarted();
             this.copilotHasFarmer = false;
+            this.untouchedSinceWaking = true;
             this.endOfDayStarted = false;
             this.selfPlayBedtimeAttempt = null;
             this.selfPlayBedtimeBrief = null;
@@ -815,6 +819,7 @@ public sealed partial class ModEntry : Mod
     private void TakeControl()
     {
         this.copilotHasFarmer = false;
+        this.untouchedSinceWaking = false;
         AgentState.SetWaiting(false);
         this.runner!.Stop(JobOutcome.Partial, I18n.Get("stop.player"), StopCause.Player, handBackBundleMenu: true);
         if (this.config.Holiday?.Active == true)

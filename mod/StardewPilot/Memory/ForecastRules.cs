@@ -86,9 +86,9 @@ internal static class ForecastRules
     public static string RecordLine(ForecastRecord record) =>
         I18n.Get("forecast.record", new
         {
-            count = record.Count, inside = record.Inside, width = Math.Round(record.MedianWidth, MidpointRounding.AwayFromZero),
+            count = record.Count, inside = record.Inside, width = Math.Round(record.MedianWidth, MidpointRounding.AwayFromZero).ToString("N0"),
             bias = record.MedianError == 0 ? I18n.Get("forecast.even")
-                : I18n.Get(record.MedianError > 0 ? "forecast.high" : "forecast.low", new { gold = Math.Abs(record.MedianError) }),
+                : I18n.Get(record.MedianError > 0 ? "forecast.high" : "forecast.low", new { gold = Math.Abs(record.MedianError).ToString("N0") }),
         });
 
     public static string? SeedLine(bool enabled, Func<ForecastRecord?> readRecord) =>
@@ -98,7 +98,7 @@ internal static class ForecastRules
         enabled && readDay() is { Score: not null } day && readRecord() is { } record ? LetterLine(day, record) : null;
 
     public static string LetterLine(DayForecast day, ForecastRecord record) =>
-        I18n.Get("forecast.letter", new { low = day.Gold.Low, high = day.Gold.High, actual = day.Score!.Actual, record = RecordLine(record) });
+        I18n.Get("forecast.letter", new { low = day.Gold.Low.ToString("N0"), high = day.Gold.High.ToString("N0"), actual = day.Score!.Actual.ToString("N0"), record = RecordLine(record) });
 
     public static bool FitsLetter(string line, IEnumerable<string> existing) =>
         line.Length + 1 + existing.Sum(text => text.Length + 1) <= 640;

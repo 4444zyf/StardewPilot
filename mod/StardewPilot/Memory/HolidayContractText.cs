@@ -22,7 +22,7 @@ internal static class HolidayContractText
         static string YesNo(bool value) => I18n.Get(value ? "ask.yes" : "ask.no");
         int days = contract.LastDay - contract.FirstDay + 1;
         string protectedItems = contract.Protected.Length == 0 ? I18n.Get("holiday.none-items")
-            : I18n.List(contract.Protected.Select(id => $"{itemName(id)} ({id})"));
+            : I18n.List(contract.Protected.Select(itemName));
         return string.Join("\n", new[]
         {
             I18n.Get("holiday.question", new { last, days }),
