@@ -6,7 +6,7 @@
 
 Ask it anything, hand it the chores, or teach it your routine by doing it once. Give it a long goal, or the farm for a week while you are away. It plays the way a player does, and asks before anything that matters.
 
-[![Release: v0.4.1](https://img.shields.io/badge/release-v0.4.1-e07a1f)](https://github.com/4444zyf/StardewPilot/releases/latest)
+[![Release: v0.5.0](https://img.shields.io/badge/release-v0.5.0-e07a1f)](https://github.com/4444zyf/StardewPilot/releases/latest)
 ![Stardew Valley 1.6](https://img.shields.io/badge/Stardew%20Valley-1.6-5fae2d)
 ![SMAPI ≥ 4.5](https://img.shields.io/badge/SMAPI-%E2%89%A5%204.5-c98a4a)
 ![Node ≥ 22.19](https://img.shields.io/badge/node-%E2%89%A5%2022.19-8fd18b)
@@ -45,8 +45,7 @@ A few ideas shape it:
 
 ## <img src="website/assets/readme/heart.svg" width="32" alt=""> What's new
 
-> [!IMPORTANT]
-> These features are in the next release and are **not in v0.4.1** yet. To try them now, build from source ([below](#from-source)). Each one was played in the real game before it went in; the playtest reports are in [`docs/`](docs/).
+New in [v0.5.0](https://github.com/4444zyf/StardewPilot/releases/tag/v0.5.0). Each feature was played in the real game before it went in; the playtest reports are in [`docs/`](docs/).
 
 - **[Holiday mode](#holiday-mode).** "Run the farm until Spring 8, spend at most 5,000g, no gifts." You read the contract and sign it in the game. The copilot plays every day until then, only ships what the farm gained while you were gone, and leaves a homecoming letter and a report.
 - **[Campaigns](#campaigns) and marriage.** Name a long goal, or the villager you want to marry. A board on <kbd>F8</kbd> tracks hearts, the bouquet, the house, the pendant and the wedding day. A bouquet or a pendant is never given without your yes.
@@ -67,7 +66,7 @@ A few ideas shape it:
 | --- | --- |
 | **Private chat** | <kbd>F8</kbd> opens a chat only you see; it never goes to the shared co-op chat. In single-player the clock stops while it is open and while the agent thinks. |
 | **Tips and warnings** | Rule checks notice things worth saying (crops still dry in the evening, a birthday or festival, rain tomorrow, low energy far from home) and the agent words them. Warnings that must land before you act appear at once: a Community Center bundle item dropped in the shipping bin or sold to a shop, being out after midnight, energy almost gone. |
-| **Morning briefing** | Weather, luck, birthdays, what is ready, last chances, yesterday's result, today's habit and routines. *Next:* today's forage and the Traveling Cart items a bundle needs, and the almanac: the last day to plant the seeds you own, crops that will not ripen in time, shops closed tomorrow. |
+| **Morning briefing** | Weather, luck, birthdays, what is ready, last chances, yesterday's result, today's habit and routines, today's forage and the Traveling Cart items a bundle needs, and the almanac: the last day to plant the seeds you own, crops that will not ripen in time, shops closed tomorrow. |
 | **Autopilot** | Walks between maps and runs tasks: planting, watering, harvest, forage, shopping, shipping, chests, animals, machines, talking and gifts. <kbd>F9</kbd> switches it off and on. |
 | **Fishing and the mines** | Finds open water, casts and plays the fishing minigame. Goes down mine floors, breaks rocks for ladders, and fights monsters next to the farmer. |
 | **Self-play** | <kbd>F10</kbd> or "play by yourself, goal: earn 5,000g by summer". It plans each morning, plays the day, writes a summary and goes to bed, within a daily model budget. |
@@ -75,12 +74,12 @@ A few ideas shape it:
 | **Put my things away** | Empties the backpack into your own chests the way you already sort them. |
 | **Teach by showing** | Say "watch me", do a task once, and name it. It plays back the steps it would run; you can change them before saving. |
 | **Routines that start themselves** | "Do my truffle run every morning", "offer my town run at 4pm on Fridays". Offered when due and started with <kbd>F7</kbd>, or at 6am by itself if you touch nothing. |
-| **Campaigns** *(next)* | Long goals with a board on <kbd>F8</kbd>: a Community Center room, hearts, marriage, gold, a skill, a mine floor. Up to three at once; the first leads each day's plan. |
-| **Holiday mode** *(next)* | The copilot runs the farm for up to 28 days under a contract you sign in the game, and writes you a homecoming letter. |
-| **The expedition** *(next)* | A deep mine run under a contract: target floor, turn-back health, leave-by time, the food it may eat. |
-| **The farm planner** *(next)* | Sprinkler grids and paths drafted as ghosts on your farm, built after you approve. <kbd>F6</kbd> shows or hides the ghosts. |
-| **Morning letter** *(next)* | After a self-played day: sales, purchases, choices made for you, the copilot's gold forecast and how it went. |
-| **Learned routines** *(next)* | When the copilot repeats the same jobs on 3 of 7 days, the letter offers to save them as a routine. |
+| **Campaigns** | Long goals with a board on <kbd>F8</kbd>: a Community Center room, hearts, marriage, gold, a skill, a mine floor. Up to three at once; the first leads each day's plan. |
+| **Holiday mode** | The copilot runs the farm for up to 28 days under a contract you sign in the game, and writes you a homecoming letter. |
+| **The expedition** | A deep mine run under a contract: target floor, turn-back health, leave-by time, the food it may eat. |
+| **The farm planner** | Sprinkler grids and paths drafted as ghosts on your farm, built after you approve. <kbd>F6</kbd> shows or hides the ghosts. |
+| **Morning letter** | After a self-played day: sales, purchases, choices made for you, the copilot's gold forecast and how it went. |
+| **Learned routines** | When the copilot repeats the same jobs on 3 of 7 days, the letter offers to save them as a routine. |
 | **Languages** | The mod's own text follows the game's language: English, 简体中文, Français and Русский. The copilot answers in the language you write in. |
 | **Any model** | A subscription (ChatGPT Plus/Pro, GitHub Copilot and others), an API key, or a local model (Ollama, llama.cpp, any OpenAI-compatible service), set up on a settings page. |
 | **Memory you can read** | Notes, goals, plans, day summaries and the diary are plain files in the mod folder. |
@@ -324,6 +323,7 @@ In the mod's `config.json`:
 | `MorningBriefing` | `true` | A short briefing at the start of each game day (off when `Chattiness` is `Off`) |
 | `Forecast` | `true` | In self-play, the copilot predicts each day's gold and the morning letter scores it |
 | `TodaysFinds` | `true` | Forage and Traveling Cart finds in the briefing and the letter |
+| `WhatIf` | `false` | Dev: keep single-player mornings so `scripts/what-if` can play two choices for tomorrow and mail a comparison. Needs a repo checkout and a second, Steam-free copy of the game; while off, the copilot does not offer it |
 | `FarmFilm` | `false` | One picture of the whole farm each morning, in the game's screenshot folder |
 | `PlanGhostsKey` | `F6` | Shows or hides the farm planner's ghosts |
 | `PauseWhileThinking` | `true` | Single-player: stop the clock while the agent thinks (not while it acts) |
@@ -479,8 +479,8 @@ The design documents explain why each part works the way it does:
 
 Steps 1 to 4 of the build order work: the read-only bridge, the in-game guide (private chat overlay, proactive tips, instant warnings), the commanded autopilot, and self-play toward a goal you set. From step 5: fishing (including the minigame), a basic mines-and-combat routine, and a one-click launcher.
 
-- **Next** (in development, build from source): holiday mode, campaigns and marriage, the expedition, the farm planner, the morning letter with the forecast, today's finds and the almanac, earned trust, event answers, learned routines, the lesson scorecard and the farm film. See [What's new](#whats-new).
-- **v0.4.1** (latest, on GitHub, not on Nexus): teach by showing, routines that start themselves, the mod in four languages (English, 简体中文, Français, Русский), `clear_way`, and the fixes from a self-play playtest (doors, paths, bedtime, self-play stops, the diary).
+- **v0.5.0** (latest, on GitHub, not on Nexus): holiday mode, campaigns and marriage, the expedition, the farm planner, the morning letter with the forecast, today's finds and the almanac, earned trust, event answers, learned routines, the lesson scorecard and the farm film. See [What's new](#whats-new).
+- **v0.4.1**: teach by showing, routines that start themselves, the mod in four languages (English, 简体中文, Français, Русский), `clear_way`, and the fixes from a self-play playtest (doors, paths, bedtime, self-play stops, the diary).
 - **v0.4.0**: daily helpers (morning briefing, item finder, gift ideas, bundle plan), animal and machine chores, apprentice mode and "put my things away".
 - **v0.3.1** removed the Claude Pro/Max sign-in, which Anthropic's terms do not allow in other apps.
 - **v0.3.0** added knowledge tools that answer from the running game, Windows fixes tested in CI, and `pilot_diagnose`.

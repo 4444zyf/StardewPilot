@@ -20,6 +20,9 @@ internal sealed class ToolDef
     /// <summary>True for tools that only read state.</summary>
     public bool ReadOnly { get; init; } = true;
 
+    /// <summary>False hides the tool from tools/list (for example a feature switched off in config.json). Calls still reach the handler.</summary>
+    public Func<bool>? Listed { get; init; }
+
     /// <summary>True if the tool needs a loaded save.</summary>
     public bool NeedsSave { get; init; } = true;
 
@@ -49,7 +52,7 @@ internal sealed class ToolRegistry
 
     public object List() => new
     {
-        tools = this.tools.Values.OrderBy(t => t.Name).Select(t => new
+        tools = this.tools.Values.Where(t => t.Listed?.Invoke() ?? true).OrderBy(t => t.Name).Select(t => new
         {
             name = t.Name,
             description = t.Description,

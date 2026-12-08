@@ -63,8 +63,8 @@
 	},
 	"long": {
 		"title": "Sur la durée",
-		"lead": "Dans la prochaine version, chacun joué d'abord dans le vrai jeu. Pour les essayer dès maintenant, compilez depuis les sources.",
-		"next": "bientôt",
+		"lead": "Nouveau dans la version 0.5.0. Chacun a d'abord été joué dans le vrai jeu.",
+		"next": "nouveau",
 		"notes": [
 			{
 				"tag": "Vacances",

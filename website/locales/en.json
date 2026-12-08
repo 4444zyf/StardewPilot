@@ -63,8 +63,8 @@
 	},
 	"long": {
 		"title": "The long game",
-		"lead": "Coming in the next release, each one played in the real game first. To try them now, build from source.",
-		"next": "next",
+		"lead": "New in version 0.5.0. Each one was played in the real game before it went in.",
+		"next": "new",
 		"notes": [
 			{
 				"tag": "Holiday",

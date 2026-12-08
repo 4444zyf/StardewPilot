@@ -51,8 +51,9 @@ public sealed class ModConfig
     /// <summary>Take a whole-farm screenshot on the first morning visit each day.</summary>
     public bool FarmFilm { get; set; }
 
-    /// <summary>Keep single-player mornings for replay and deliver comparison letters.</summary>
-    public bool WhatIf { get; set; } = true;
+    /// <summary>Keep single-player mornings for replay and deliver comparison letters. Off by default: playing the branches needs
+    /// scripts/what-if from a repo checkout and a second, Steam-free copy of the game, so a release player could not use it.</summary>
+    public bool WhatIf { get; set; } = false;
     public bool TodaysFinds { get; set; } = true;
     public OtherYouConfig OtherYou { get; set; } = new();
 

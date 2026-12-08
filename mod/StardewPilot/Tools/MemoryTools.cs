@@ -19,6 +19,7 @@ internal static class MemoryTools
         registry.Add(new ToolDef
         {
             Name = "ask_what_if",
+            Listed = () => config().WhatIf,
             Description = "When the player asks to try two choices for tomorrow, save the question immediately for scripts/what-if. Replaces any pending question. Single-player only. Tell the player the cost before offering the run.",
             InputSchema = Schema.Object(("question", Schema.String("The player's question, up to 240 characters."), true),
                 ("first", branch, true), ("second", (JObject)branch.DeepClone(), true)),
