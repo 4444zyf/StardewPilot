@@ -17,32 +17,55 @@ namespace StardewPilot.Autopilot;
 /// otherwise break the nearest rocks with the pickaxe until a ladder appears. Monsters that come next to
 /// the farmer are fought with the weapon (real button presses). Leaves when health or energy runs low.
 /// </summary>
-internal static class Mining
+internal static partial class Mining
 {
-    public static IEnumerable Descend(JobContext ctx, ModConfig cfg, int floors)
+    /// <summary>The strongest sword, dagger or club carried (not the first one in the backpack), as a player would choose.</summary>
+    public static MeleeWeapon? BestWeapon() => Game1.player.Items.OfType<MeleeWeapon>().Where(w => !w.isScythe())
+        .MaxBy(w => w.minDamage.Value + w.maxDamage.Value);
+
+    public static IEnumerable Descend(JobContext ctx, ModConfig cfg, int floors) => Descend(ctx, cfg, floors, null);
+
+    private static IEnumerable Descend(JobContext ctx, ModConfig cfg, int floors, ExpeditionRun? run)
     {
+        if (MarkedToday(MiningBlockedDay))
+            throw JobContext.Fail(I18n.Get("expedition.already"));
         Pickaxe pick = Actions.FindTool<Pickaxe>() ?? throw JobContext.Fail(I18n.Get("fail.no-pickaxe"));
-        MeleeWeapon? weapon = Game1.player.Items.OfType<MeleeWeapon>().FirstOrDefault(w => !w.isScythe());
+        MeleeWeapon? weapon = BestWeapon();
 
         if (Game1.currentLocation is not MineShaft)
         {
-            foreach (object? s in Navigation.WalkTo(ctx, "Mine", null))
+            IEnumerable Travel(IEnumerable walk) => run == null ? walk : GuardWalk(walk, run.ShouldLeave);
+            foreach (object? s in Travel(Navigation.WalkTo(ctx, "Mine", null)))
                 yield return s;
-            Point? entrance = FindAction(Game1.currentLocation, a => a == "Mine" || a == "NextMineLevel");
+            if (run?.Stopped != null)
+                yield break;
+            int elevatorFloor = ExpeditionRules.ElevatorFloor(Math.Min(Game1.player.deepestMineLevel, MineShaft.lowestLevelReached),
+                run?.Target ?? ExpeditionRules.MaximumFloor);
+            Point? entrance = (elevatorFloor >= 5 ? FindAction(Game1.currentLocation, action => action == "MineElevator") : null)
+                ?? FindAction(Game1.currentLocation, action => action is "Mine" or "NextMineLevel");
             if (entrance is not { } door)
                 throw JobContext.Fail(I18n.Get("fail.no-way-down"));
-            foreach (object? s in Navigation.WalkWithinMap(ctx, Game1.currentLocation, door, adjacent: true))
+            foreach (object? s in Travel(Navigation.WalkWithinMap(ctx, Game1.currentLocation, door, adjacent: true)))
                 yield return s;
+            if (run?.Stopped != null)
+                yield break;
             ctx.ExpectingMenu = true;
             Actions.Interact(door);
-            foreach (object? s in WaitForLevelChange(ctx, null))
+            foreach (object? s in WaitForLevelChange(ctx))
                 yield return s;
-            if (Game1.activeClickableMenu is MineElevatorMenu)
+            if (Game1.activeClickableMenu is MineElevatorMenu elevator)
             {
-                // The elevator lets players pick a floor; take the deepest one reached, like a player would.
-                Game1.exitActiveMenu();
-                Game1.enterMine(Math.Max(1, Game1.player.deepestMineLevel / 5 * 5));
-                foreach (object? s in WaitForLevelChange(ctx, null))
+                if (run?.PastDeparture == true)
+                {
+                    Game1.exitActiveMenu();
+                    run.Stopped = ExpeditionStop.Time;
+                    ctx.ExpectingMenu = false;
+                    yield break;
+                }
+                var button = elevator.elevators.FirstOrDefault(option => int.TryParse(option.name, out int level) && level == elevatorFloor)
+                    ?? throw JobContext.Fail(I18n.Get("fail.cannot-enter-mines"));
+                elevator.receiveLeftClick(button.bounds.Center.X, button.bounds.Center.Y);
+                foreach (object? s in WaitForLevelChange(ctx))
                     yield return s;
             }
             ctx.ExpectingMenu = false;
@@ -51,16 +74,30 @@ internal static class Mining
         }
 
         int startLevel = ((MineShaft)Game1.currentLocation).mineLevel;
+        int target = run?.Target ?? (startLevel <= ExpeditionRules.MaximumFloor ? Math.Min(ExpeditionRules.MaximumFloor, startLevel + floors) : startLevel + floors);
+        IEnumerable Walk(MineShaft shaft, Point tile) => run == null
+            ? Navigation.WalkWithinMap(ctx, shaft, tile, adjacent: true)
+            : GuardWalk(Navigation.WalkWithinMap(ctx, shaft, tile, adjacent: true), run.PauseWork);
         int brokenRocks = 0, monstersHit = 0;
         // Monsters the sword does not hurt (a rock crab in its shell): after a few swings that change nothing, leave them
         // alone. Swinging at one for ever once held the job on one tile for three game hours.
         var swings = new Dictionary<Monster, (int count, int health)>();
         var ignored = new HashSet<Monster>();
-        while (Game1.currentLocation is MineShaft shaft && shaft.mineLevel < startLevel + floors)
+        while (Game1.currentLocation is MineShaft shaft && (run != null || shaft.mineLevel < target))
         {
             Farmer p = Game1.player;
+            if (run?.PauseWork() == true)
+            {
+                if (run.Stopped != null)
+                    break;
+                foreach (object? s in run.Eat(ctx))
+                    yield return s;
+                if (run.Stopped != null)
+                    break;
+                continue;
+            }
             bool hurt = p.health < p.maxHealth * 0.3f, tired = p.Stamina <= Actions.EnergyReserve(cfg) + 4;
-            if (hurt || tired)
+            if (run == null && (hurt || tired))
             {
                 // Monsters keep moving while the agent thinks about the next step (only the clock is held): leave the floor
                 // first, so a weak farmer is not left among them. Leaving the mines here once cost a collapse.
@@ -107,9 +144,8 @@ internal static class Mining
             Point? ladder = FindLadder(shaft);
             if (ladder is { } down)
             {
-                int level = shaft.mineLevel;
                 bool reached = true;
-                IEnumerator walk = Navigation.WalkWithinMap(ctx, shaft, down, adjacent: true).GetEnumerator();
+                IEnumerator walk = Walk(shaft, down).GetEnumerator();
                 while (true)
                 {
                     bool more;
@@ -117,11 +153,19 @@ internal static class Mining
                     if (!more) break;
                     yield return walk.Current;
                 }
+                if (run?.PauseWork() == true)
+                    continue;
                 if (reached)
                 {
                     Actions.Interact(down);
-                    foreach (object? s in WaitForLevelChange(ctx, level))
+                    foreach (object? s in WaitForLevelChange(ctx))
                         yield return s;
+                    if (run != null && Game1.currentLocation == shaft)
+                    {
+                        if (run.PauseWork())
+                            continue;
+                        throw JobContext.Partial(I18n.Get("fail.no-way-down"));
+                    }
                     ctx.Progress($"reached floor {(Game1.currentLocation as MineShaft)?.mineLevel}");
                     continue;
                 }
@@ -138,7 +182,7 @@ internal static class Mining
             foreach (Point rock in rocks)
             {
                 bool reached = true;
-                IEnumerator walk = Navigation.WalkWithinMap(ctx, shaft, rock, adjacent: true).GetEnumerator();
+                IEnumerator walk = Walk(shaft, rock).GetEnumerator();
                 while (true)
                 {
                     bool more;
@@ -146,8 +190,10 @@ internal static class Mining
                     if (!more) break;
                     yield return walk.Current;
                 }
+                if (run?.PauseWork() == true)
+                    break;
                 if (!reached) continue;
-                for (int i = 0; i < 6 && shaft.objects.ContainsKey(new Vector2(rock.X, rock.Y)); i++)
+                for (int i = 0; i < 6 && shaft.objects.ContainsKey(new Vector2(rock.X, rock.Y)) && run?.PauseWork() != true; i++)
                 {
                     foreach (object? s in Actions.UseTool(ctx, cfg, pick, rock))
                         yield return s;
@@ -156,7 +202,7 @@ internal static class Mining
                 broke = true;
                 break;
             }
-            if (!broke)
+            if (!broke && run?.PauseWork() != true)
                 throw JobContext.Partial($"Could not reach any rock on floor {shaft.mineLevel}.");
         }
 
@@ -171,7 +217,7 @@ internal static class Mining
         ctx.Report["energy"] = (int)Game1.player.Stamina;
     }
 
-    private static IEnumerable WaitForLevelChange(JobContext ctx, int? fromLevel)
+    private static IEnumerable WaitForLevelChange(JobContext ctx)
     {
         GameLocation start = Game1.currentLocation;
         for (int i = 0; i < 600; i++)

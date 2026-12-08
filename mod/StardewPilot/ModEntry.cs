@@ -18,6 +18,8 @@ using StardewPilot.Memory;
 using StardewPilot.Planner;
 using StardewPilot.Tools;
 using StardewValley;
+using StardewValley.Locations;
+using StardewValley.Menus;
 using StardewValley.TerrainFeatures;
 using StardewValley.Mods;
 
@@ -60,6 +62,8 @@ public sealed partial class ModEntry : Mod
     private bool endOfDayStarted;
     private int? selfPlayBedtimeAttempt;
     private string? selfPlayBedtimeBrief;
+    private readonly DeathTracker<Item> death = new();
+    private readonly List<DeathLoss> deathNews = new();
     private Unattended? unattended;
     /// <summary>Unattended: self-play was on when the day was saved; turn it back on once the copilot connects.</summary>
     private bool resumeSelfPlay;
@@ -101,8 +105,33 @@ public sealed partial class ModEntry : Mod
         this.runner = new JobRunner(this.Monitor, () => this.config) { Claims = this.farmhand.Claims };
         Navigation.Config = () => this.config;
         Navigation.KeepAwayFromFestivals = () => this.config.IsUnattended && this.selfPlay.Enabled;
-        this.unattended = new Unattended(helper.Reflection, this.Monitor);
         this.memory = new MemoryStore(helper.DirectoryPath, this.Monitor);
+        this.unattended = new Unattended(helper.Reflection, this.Monitor, this.memory.ReadCampaigns,
+            pending => this.bridge?.Broadcast("event/question", new { id = pending.Id, question = pending.Text, speaker = pending.Speaker, answers = pending.Answers }));
+        this.tools.Add(new ToolDef
+        {
+            Name = "answer_event",
+            Description = "Answer the current unattended event question using its pushed id and a 1-based answer number. Act before the 60-second fallback.",
+            InputSchema = Schema.Object(("questionId", Schema.String("Id from the pushed question."), true),
+                ("answer", Schema.Integer("Number of the answer, starting at 1."), true)),
+            ReadOnly = false,
+            Handler = args => this.unattended.Answer(this.selfPlay, this.config.IsUnattended, args.Str("questionId"), args.Int("answer")),
+        });
+        this.tools.Add(new ToolDef
+        {
+            Name = "remove_earned_spend_limit",
+            Description = "Remove the earned shopping limit when the player asks to be consulted more often. Keeps their configured spend threshold and standing permissions.",
+            ReadOnly = false,
+            Handler = _ =>
+            {
+                if (this.config.InvitedFarmhandPermissions != null)
+                    throw new ToolError(I18n.Get("farmhand.host-denied"));
+                this.config.EarnedSpendLimit = 0;
+                if (!this.memory.WriteTrustLimit(0))
+                    throw new ToolError(I18n.Get("trust.save-failed"));
+                return new { message = I18n.Get("trust.removed") };
+            },
+        });
         var macros = new Macros(() => this.config, helper, () => this.selfPlay.Enabled, this.memory);
         ActionTools.Register(this.tools, this.runner, macros, this.TooEarlyForBed);
         var planner = new FarmPlanner(this.memory, this.planGhosts, helper, () => this.config,
@@ -205,6 +234,7 @@ public sealed partial class ModEntry : Mod
                 return;
             this.untouchedSinceWaking = true;
             this.LoadHoliday();
+            this.config.EarnedSpendLimit = this.memory!.ReadTrustLimit();
             this.holidayMail!.WatchRecipient(Game1.player);
             this.morningLetter.WatchRecipient(Game1.player);
             this.otherYouLetter.Mail.WatchRecipient(Game1.player);
@@ -254,6 +284,8 @@ public sealed partial class ModEntry : Mod
             this.morningLetter.Deliver(this.config, this.selfPlay);
             this.HolidayMorning();
             this.dayFacts.StartDay();
+            this.death.Reset();
+            this.deathNews.Clear();
             this.SnapshotMorning();
             this.otherYouLetter.Deliver(this.config.OtherYou);
             this.whatIfLetter.Deliver(this.config.WhatIf);
@@ -290,6 +322,7 @@ public sealed partial class ModEntry : Mod
             List<Item> binItems = ShippingBinItems();
             List<ShippedItem> shipping = ShippedItem.Totals(binItems.Select(
                 item => ShippedItem.Capture(item, item.Stack, Utility.getSellToStorePriceOfItem(item))));
+            this.dayFacts.PassedOut |= Game1.player.timeWentToBed.Value <= 0 && Game1.timeOfDay >= 2600;
             this.dayFacts.EndDay(shipping);
             this.WriteFallbackSummary(activity, shipping.Sum(item => item.Value));
             this.WriteSelfPlayRecord(shipping);
@@ -339,10 +372,13 @@ public sealed partial class ModEntry : Mod
                 Game1.options.pauseWhenOutOfFocus = holiday.Status.PreviousFocusPause;
             }
             this.config.Holiday = null;
+            this.config.EarnedSpendLimit = 0;
             this.holidayTime.Reset();
             this.holidayMail!.ClearRecipient();
             this.memory.Discard();
             this.dayFacts.Reset();
+            this.death.Reset();
+            this.deathNews.Clear();
             this.timeline.Reset();
             this.farmFilm.Reset();
             this.otherYouLetter.Mail.ClearRecipient();
@@ -535,23 +571,26 @@ public sealed partial class ModEntry : Mod
         {
             this.farmFilm!.Tick();
             Farmer player = Game1.player;
-            if (Game1.killScreen || player.passedOut || player.FarmerSprite.isPassingOut())
-                this.selfPlay.Collapsed = true;
+            this.ObserveDeath(player);
+            if (!this.death.Recovering && (player.passedOut || player.FarmerSprite.isPassingOut()))
+                this.dayFacts!.PassedOut = true;
             this.ObserveNightShipping();
             bool unattended = this.config.IsUnattended;
             bool othersAsleep = this.selfPlay.Enabled && Context.IsMultiplayer
                 && this.GetSelfPlayBedtime(out _) == BedtimeReason.OtherFarmers;
             bool canHandleBedEvent = BedtimeRules.CanHandleBedEvent(this.selfPlay.Enabled, unattended, Game1.timeOfDay, othersAsleep);
-            this.runner!.Update(waitForBedtimeEvent: this.runner.GoingToBed && canHandleBedEvent);
+            if (!this.death.Recovering)
+                this.runner!.Update(waitForBedtimeEvent: this.runner.CurrentJob == "go_to_bed (end of day)" && canHandleBedEvent);
             if (canHandleBedEvent && e.IsMultipleOf(30))
             {
                 // A map event may already be on screen when the bed walk becomes due.
-                bool bedtimeDue = this.runner.GoingToBed || (Game1.eventUp && !this.runner.DayClosed && this.runner.Enabled
+                bool bedtimeDue = this.runner!.GoingToBed || (Game1.eventUp && !this.runner.DayClosed && this.runner.Enabled
                     && this.GetSelfPlayBedtime(out _) != null);
                 if (unattended || bedtimeDue)
-                    this.unattended!.Tick(this.selfPlay, this.runner, unattended, bedtimeDue, othersAsleep);
+                    this.unattended!.Tick(this.selfPlay, this.runner, unattended, bedtimeDue, othersAsleep, this.death.Recovering);
             }
-            this.EnforceEndOfDay();
+            if (!this.death.Recovering)
+                this.EnforceEndOfDay();
             this.apprentice!.Watcher.Tick();
             this.scheduler!.Tick();
             this.dayFacts!.ObserveControl(this.apprentice.Watcher.ControlNow());
@@ -962,11 +1001,14 @@ public sealed partial class ModEntry : Mod
     {
         CampaignView[] campaigns = Campaigns.Build(this.memory!, this.config);
         JObject seed = JObject.FromObject(MemoryTools.Snapshot(this.memory!, this.selfPlay, this.config, this.apprentice!.SeedLines(),
-            this.routines!.SeedNames(), campaigns));
+            this.routines!.SeedNames(), campaigns, includesBriefing: this.briefingDue));
         if (seed["forecast"]?.Type == JTokenType.Null)
             seed.Remove("forecast");
         if (seed["lessonScorecard"]?.Type == JTokenType.Null)
             seed.Remove("lessonScorecard");
+        if (Campaigns.Today > 1 && this.memory!.ReadSelfPlayRecord(DayRecordRules.DateKey(Campaigns.Today - 1))?["pendingDeathNews"]
+            ?.ToObject<DeathLoss[]>() is { Length: > 0 } losses)
+            seed["deathLosses"] = JArray.FromObject(losses.Select(loss => loss.Line()));
         if (this.briefingDue)
         {
             var (facts, lines) = DayBriefing.Build(this.memory!, this.config, this.apprentice!, this.Monitor, morning: true, selfPlay: this.selfPlay.Enabled, campaignFacts: campaigns);
@@ -1022,6 +1064,35 @@ public sealed partial class ModEntry : Mod
         this.bridge?.Broadcast("selfplay/changed", new { enabled = this.selfPlay.Enabled, goal = this.memory!.EffectiveGoal(this.config), reason });
     }
 
+    private void ObserveDeath(Farmer player)
+    {
+        if (Game1.killScreen)
+        {
+            int? floor = (Game1.currentLocation as MineShaft)?.mineLevel;
+            if (this.death.Start(player.Money, floor, player.itemsLostLastDeath))
+            {
+                this.dayFacts!.Deaths++;
+                if (this.runner!.CurrentJob == ExpeditionRules.Job)
+                    Mining.BlockMiningToday();
+                this.runner.Stop(JobOutcome.Partial, I18n.Get("death.interrupted"), StopCause.Screen);
+            }
+            return;
+        }
+        if (!this.death.Recovering)
+            return;
+        if (Game1.activeClickableMenu is ItemListMenu && Game1.eventUp
+            || Game1.dialogueUp && Game1.CurrentEvent?.GetCurrentCommand()?.Split(' ')[0] is "mineDeath" or "hospitalDeath")
+            this.death.SawPenalty();
+        if (Game1.eventUp || Game1.activeClickableMenu != null || Game1.fadeToBlack || Navigation.WarpInProgress())
+            return;
+        if (this.death.Finish(player.Money, player.itemsLostLastDeath, item => new LostItem(item.DisplayName, item.Stack)) is { } loss)
+        {
+            this.selfPlay.Choices.Add(new DeathChoice(loss));
+            this.deathNews.Add(loss);
+            this.selfPlay.Count("death");
+        }
+    }
+
     /// <summary>Asked by the agent before each self-play step: may it continue now?</summary>
     private object SelfPlayNext()
     {
@@ -1043,7 +1114,7 @@ public sealed partial class ModEntry : Mod
             }
             return new { go = false, wait = true, waitSeconds = 30 };
         }
-        if (this.runner!.IsRunning || !Context.IsPlayerFree || Game1.activeClickableMenu != null || Game1.timeOfDay >= this.config.Autopilot.StopWorkAt)
+        if (this.death.Recovering || this.runner!.IsRunning || !Context.IsPlayerFree || Game1.activeClickableMenu != null || Game1.timeOfDay >= this.config.Autopilot.StopWorkAt)
             return new { go = false, wait = true, waitSeconds = 3 };
         if (Game1.timeOfDay < this.selfPlay.RestUntil)
             return new { go = false, wait = true, waitSeconds = 10 };
@@ -1054,11 +1125,13 @@ public sealed partial class ModEntry : Mod
                 : $" Today's festival is on in {Game1.getLocationFromName(fest.place)?.DisplayName ?? fest.place} until {StateTools.FormatTime(fest.end)}."
             : "";
         string? upgrade = BackpackAdvice.Suggest(this.memory!, this.config);
+        string losses = this.deathNews.Count > 0 ? " " + string.Join(" ", this.deathNews.Select(loss => loss.Line())) : "";
+        this.deathNews.Clear();
         return new
         {
             go = true,
             brief = $"{StateTools.FormatTime(Game1.timeOfDay)}, {Game1.currentSeason} {Game1.dayOfMonth}, energy {(int)p.Stamina}/{p.MaxStamina}, {p.Money}g, {I18n.Get("selfplay.free-slots", new { count = p.Items.Take(p.MaxItems).Count(i => i == null) })}, at {p.currentLocation.DisplayName}.{festival}"
-                + (upgrade == null ? "" : " " + upgrade),
+                + (upgrade == null ? "" : " " + upgrade) + losses,
             requestsLeft = this.config.SelfPlay.DailyRequestBudget > 0 ? this.config.SelfPlay.DailyRequestBudget - this.selfPlay.RequestsToday : (int?)null,
         };
     }
@@ -1155,7 +1228,7 @@ public sealed partial class ModEntry : Mod
     /// <summary>One file per self-played day (memory folder, selfplay/DATE.json), saved with the game: how the day went.</summary>
     private void WriteSelfPlayRecord(List<ShippedItem> shipping)
     {
-        if (this.memory == null || !this.selfPlay.PlayedToday)
+        if (this.memory == null || (!this.selfPlay.PlayedToday && this.dayFacts!.Deaths == 0))
             return;
         Farmer player = Game1.player;
         int? bedTime = player.timeWentToBed.Value > 0 ? player.timeWentToBed.Value : null;
@@ -1178,7 +1251,9 @@ public sealed partial class ModEntry : Mod
         var record = new
         {
             date = MemoryStore.DateKey(),
-            collapsed = this.selfPlay.Collapsed || player.passedOut || Game1.killScreen || (bedTime == null && Game1.timeOfDay >= 2600),
+            collapsed = this.dayFacts!.PassedOut,
+            deaths = this.dayFacts.Deaths,
+            pendingDeathNews = this.deathNews.Count > 0 ? this.deathNews : null,
             bedTime,
             earlyBed,
             earlyBeds = earlyBed == null ? 0 : 1,

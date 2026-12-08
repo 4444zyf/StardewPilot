@@ -61,6 +61,8 @@ internal sealed record DailyFacts(
     public long? HoldingsChange => this.HoldingsAtBed - this.HoldingsStart;
 
     public bool Committed { get; init; }
+    public int Deaths { get; init; }
+    public bool PassedOut { get; init; }
     public MineDepths? MineDepths { get; init; }
     public CampaignProgressFact[]? Campaigns { get; init; }
     public FarmPurchaseCosts? FarmPurchaseDetails { get; init; }

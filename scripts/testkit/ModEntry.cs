@@ -300,6 +300,12 @@ public sealed class ModEntry : Mod
                     Game1.activeClickableMenu?.exitThisMenu(false);
                     Game1.currentLocation.afterQuestion = null;
                     after?.Invoke(Game1.player, args[1]);
+                    // Closing the box from code skips the game's own release of the farmer.
+                    if (Game1.activeClickableMenu == null)
+                    {
+                        Game1.dialogueUp = false;
+                        Game1.player.CanMove = true;
+                    }
                     this.Out($"answered {args[1]} ({(after == null ? "no question" : "ok")})");
                     break;
                 }

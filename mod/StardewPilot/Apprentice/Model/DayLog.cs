@@ -105,7 +105,7 @@ public static class Act
         "collect_forage" => Forage,
         "plant_seeds" => Sow,
         "fish" => Fish,
-        "explore_mines" => Rocks,
+        "explore_mines" or "start_expedition" => Rocks,
         "buy_items" => Buy,
         "ship_items" => Sell,
         "store_in_chest" => Store,

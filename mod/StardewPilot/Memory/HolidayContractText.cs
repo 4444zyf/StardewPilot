@@ -17,13 +17,13 @@ internal static class HolidayContractText
         });
     }
 
-    public static string Terms(HolidayContract contract, string last, Func<string, string> itemName)
+    public static string Terms(HolidayContract contract, string last, Func<string, string> itemName, string? forecast = null, int? refusals = null)
     {
         static string YesNo(bool value) => I18n.Get(value ? "ask.yes" : "ask.no");
         int days = contract.LastDay - contract.FirstDay + 1;
         string protectedItems = contract.Protected.Length == 0 ? I18n.Get("holiday.none-items")
             : I18n.List(contract.Protected.Select(itemName));
-        return string.Join("\n", new[]
+        var lines = new List<string>
         {
             I18n.Get("holiday.question", new { last, days }),
             I18n.Get("holiday.goal", new { goal = contract.Goal }),
@@ -33,7 +33,16 @@ internal static class HolidayContractText
             I18n.Get("holiday.limits", new { tokens = contract.TokenCap.ToString("N0"), min = days * 17, max = days * 29,
                 low = Math.Round(days * 0.9, 1), high = days * 3 }),
             I18n.Get("holiday.instructions"),
-        });
+        };
+        if (forecast != null || refusals != null)
+        {
+            lines.Add(I18n.Get("trust.record"));
+            if (forecast != null)
+                lines.Add(forecast);
+            if (refusals is { } count)
+                lines.Add(I18n.Get("trust.holiday-refusals", new { count }));
+        }
+        return string.Join("\n", lines);
     }
 
     public static string StartQuestion(HolidayContract contract, string last) =>

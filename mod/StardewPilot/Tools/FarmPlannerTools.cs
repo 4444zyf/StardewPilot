@@ -27,7 +27,7 @@ internal static class FarmPlannerTools
             registry.Add(new ToolDef
             {
                 Name = name, Description = I18n.Get(description), InputSchema = Schema.Object(), ReadOnly = false,
-                AsyncHandler = async args =>
+                AsyncHandler = async (args, _) =>
                 {
                     Idle(name == "build_plan" ? "planner.build-busy" : "planner.busy");
                     FarmPlanner.Map();

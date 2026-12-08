@@ -1,5 +1,7 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using StardewPilot.Memory;
 using StardewModdingAPI;
 using StardewValley;
 using StardewValley.Menus;
@@ -44,7 +46,8 @@ internal static partial class Confirm
 
     /// <summary>Require an answer from the player even when a global permission would allow the action.</summary>
     public static IEnumerable AskPlayer(JobContext ctx, ModConfig cfg, IModHelper helper, Permission kind, string question,
-        Action<bool> answer, bool allowAlways = true, bool fitToViewport = false)
+        Action<bool> answer, bool allowAlways = true, bool fitToViewport = false,
+        int? earnedOffer = null, Action<SpendAnswer>? recordSpend = null)
     {
         if (HolidayChecks.Active(cfg) != null)
         {
@@ -61,11 +64,30 @@ internal static partial class Confirm
         string? choice = null;
         ctx.ExpectingMenu = true;
         ctx.Progress("waiting for the player to confirm");
-        var responses = PermissionRules.AlwaysAsk(kind) || ctx.AlwaysAsk || !allowAlways
-            ? new[] { new Response("yes", I18n.Get("ask.yes")), new Response("no", I18n.Get("ask.no")) }
-            : new[] { new Response("yes", I18n.Get("ask.yes")), new Response("always", I18n.Get("ask.always")), new Response("no", I18n.Get("ask.no")) };
+        bool showAlways = !PermissionRules.AlwaysAsk(kind) && !ctx.AlwaysAsk && allowAlways;
+        var options = new List<Response> { new("yes", I18n.Get("ask.yes")) };
+        if (showAlways && earnedOffer is { } limit)
+            options.Add(new Response("earned", I18n.Get("trust.offer", new { limit = limit.ToString("N0") })));
+        if (showAlways)
+            options.Add(new Response("always", I18n.Get("ask.always")));
+        options.Add(new Response("no", I18n.Get("ask.no")));
+        Response[] responses = options.ToArray();
         GameLocation location = Game1.currentLocation;
         GameLocation.afterQuestionBehavior onAnswer = (_, key) => choice = key;
+        SpendAnswer Answer() => choice switch
+        {
+            "yes" => SpendAnswer.Yes,
+            "always" when showAlways => SpendAnswer.Always,
+            "earned" when showAlways && earnedOffer != null => SpendAnswer.EarnedLimit,
+            "no" => SpendAnswer.No,
+            _ => SpendAnswer.NoAnswer,
+        };
+        void Cleanup()
+        {
+            if (location.afterQuestion == onAnswer)
+                location.afterQuestion = null;
+            recordSpend?.Invoke(Answer());
+        }
         DialogueBox? ShowQuestion(int width)
         {
             if (fitToViewport)
@@ -82,8 +104,9 @@ internal static partial class Confirm
         var size = (Game1.uiViewport.Width, Game1.uiViewport.Height);
         var box = ShowQuestion(size.Width);
         ctx.OwnedMenu = box;
+        ctx.PendingQuestionCleanup = Cleanup;
 
-        // Up to two minutes; closing the box counts as no.
+        // Closing or timing out declines the purchase and is recorded separately.
         for (int i = 0; i < 60 * 120 && choice == null; i++)
         {
             ctx.Touch();
@@ -97,6 +120,9 @@ internal static partial class Confirm
             }
             yield return null;
         }
+        SpendAnswer spendAnswer = Answer();
+        Cleanup();
+        ctx.PendingQuestionCleanup = null;
         // The question box takes a moment to close after the answer.
         for (int i = 0; i < 120 && box != null && Game1.activeClickableMenu == box; i++)
         {
@@ -110,16 +136,17 @@ internal static partial class Confirm
             else
                 Game1.exitActiveMenu();
         }
-        if (fitToViewport && location.afterQuestion == onAnswer)
-            location.afterQuestion = null;
         ctx.OwnedMenu = null;
         ctx.ExpectingMenu = false;
-        bool grantStanding = choice == "always" && responses.Length == 3;
+        // The box froze the farmer when it opened. However it closed (a click, a timeout, another mod or a test tool),
+        // give the movement back, or the clock stands still while the next job walks.
+        Actions.ReleaseFarmer();
+        bool grantStanding = spendAnswer == SpendAnswer.Always;
         if (grantStanding)
         {
             Grant(cfg, kind);
             helper.WriteConfig(cfg);
         }
-        answer(choice == "yes" || grantStanding);
+        answer(spendAnswer is SpendAnswer.Yes or SpendAnswer.Always or SpendAnswer.EarnedLimit);
     }
 }

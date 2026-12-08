@@ -45,7 +45,7 @@ public sealed partial class ModEntry
                 ("protected_items", Schema.Array(Schema.String("Qualified item id."), "Items forbidden for disposal, machines and crafting."), false),
                 ("token_cap", Schema.Integer("Whole-holiday token cap. Defaults to 3 million per day."), false)),
             ReadOnly = false,
-            AsyncHandler = async args => (await this.runner!.Start(HolidayRules.StartJob, ctx => this.StartHoliday(ctx, args), args)).ToJson(),
+            AsyncHandler = async (args, _) => (await this.runner!.Start(HolidayRules.StartJob, ctx => this.StartHoliday(ctx, args), args)).ToJson(),
         });
 
         this.tools.Add(new ToolDef
@@ -67,7 +67,7 @@ public sealed partial class ModEntry
             Name = HolidayRules.ResumeJob,
             Description = "Call only when the player explicitly asks in chat to resume a paused holiday. The player must then confirm in game.",
             ReadOnly = false,
-            AsyncHandler = async args => (await this.runner!.Start(HolidayRules.ResumeJob, this.ResumeHoliday, args)).ToJson(),
+            AsyncHandler = async (args, _) => (await this.runner!.Start(HolidayRules.ResumeJob, this.ResumeHoliday, args)).ToJson(),
         });
     }
 
@@ -111,13 +111,19 @@ public sealed partial class ModEntry
 
         HolidayContract contract = this.memory!.ReadHolidayDraft() ?? throw JobContext.Fail(I18n.Get("holiday.save-failed"));
         string lastDate = HolidayContractText.Date(contract.LastDay, Utility.getSeasonNameFromNumber);
-        string terms = HolidayContractText.Terms(contract, lastDate, id => ItemRegistry.GetDataOrErrorItem(id).DisplayName);
+        int? refusals = this.config.Holiday is { Status.State: HolidayState.Ended } previous
+            ? previous.Status.Refusals ?? previous.Checkpoint.Refusals.Values.Sum() : null;
+        string terms = HolidayContractText.Terms(contract, lastDate, id => ItemRegistry.GetDataOrErrorItem(id).DisplayName,
+            ForecastRules.SeedLine(this.config.Forecast, () => this.memory.ForecastRecord()), refusals);
         ChatLog.Add(ChatSender.System, terms);
         ctx.ExpectingMenu = true;
         DialogueBox ShowTerms(int width, int height)
         {
-            Game1.drawObjectDialogue(HolidayContractText.Pages(terms, Math.Min(1136, width - 80),
-                height - 128, text => SpriteText.getWidthOfString(text), text => SpriteText.getHeightOfString(text)));
+            // The dialogue box wraps and pages the text again by its own measure. Keep a margin so it never spills a
+            // last word onto a page of its own (seen in Chinese, where a line breaks at any character).
+            int lineHeight = SpriteText.getHeightOfString("A");
+            Game1.drawObjectDialogue(HolidayContractText.Pages(terms, Math.Min(1136, width - 80) - 64,
+                height - 128 - lineHeight, text => SpriteText.getWidthOfString(text), text => SpriteText.getHeightOfString(text)));
             var box = (DialogueBox)Game1.activeClickableMenu;
             box.showTyping = false;
             ctx.OwnedMenu = box;
@@ -302,7 +308,8 @@ public sealed partial class ModEntry
         string date = DayRecordRules.DateKey(holiday.Contract.FirstDay);
         string reportPath = this.memory!.HolidayReportPath(date);
         bool playedPartialDay = includeToday && holiday.Active && this.selfPlay.PlayedToday;
-        HolidayStatus ended = HolidayRules.Finish(holiday.Status, reason, today, reportPath);
+        HolidayStatus ended = HolidayRules.Finish(holiday.Status, reason, today, reportPath) with
+        { Refusals = holiday.Checkpoint.Refusals.Values.Sum() };
         if (ended.HoldClock)
             Game1.gameTimeInterval = 0;
         if (!this.PersistHoliday(ended))

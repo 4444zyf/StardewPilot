@@ -9,7 +9,7 @@ namespace StardewPilot.Memory;
 public static class DayRecordRules
 {
     public static bool IsGatheringJob(string job) =>
-        job is "fish" or "harvest_crops" or "collect_forage" or "tend_animals" or "explore_mines";
+        job is "fish" or "harvest_crops" or "collect_forage" or "tend_animals" or "explore_mines" or "start_expedition";
 
     public static int CountBackpackStops(IEnumerable<TroubleEntry> troubles) =>
         troubles.Count(t => IsGatheringJob(t.Job)

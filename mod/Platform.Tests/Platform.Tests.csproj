@@ -6,6 +6,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net6.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
     <RollForward>Major</RollForward>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
@@ -37,6 +38,12 @@
     <Compile Include="../StardewPilot/Memory/HolidayRules.cs" Link="Memory/HolidayRules.cs" />
     <Compile Include="../StardewPilot/Memory/HolidayContractText.cs" Link="Memory/HolidayContractText.cs" />
     <Compile Include="../StardewPilot/Memory/FarmFilmRules.cs" Link="Memory/FarmFilmRules.cs" />
+    <Compile Include="../StardewPilot/Autopilot/EventAnswerRules.cs" Link="Autopilot/EventAnswerRules.cs" />
+    <Compile Include="../StardewPilot/Autopilot/ExpeditionRules.cs" Link="Autopilot/ExpeditionRules.cs" />
+    <Compile Include="../StardewPilot/Memory/DeathLoss.cs" Link="Memory/DeathLoss.cs" />
+    <Compile Include="../StardewPilot/Memory/MarriageRules.cs" Link="Memory/MarriageRules.cs" />
+    <Compile Include="../StardewPilot/Memory/TrustRules.cs" Link="Memory/TrustRules.cs" />
+    <Compile Include="../StardewPilot/Tools/AlmanacRules.cs" Link="Tools/AlmanacRules.cs" />
     <Compile Include="../StardewPilot/Memory/WhatIfQuestion.cs" Link="Memory/WhatIfQuestion.cs" />
     <Compile Include="../StardewPilot/Memory/WhatIfRules.cs" Link="Memory/WhatIfRules.cs" />
     <Compile Include="../StardewPilot/Memory/TodaysFindsRules.cs" Link="Memory/TodaysFindsRules.cs" />

@@ -5,6 +5,7 @@ using System.Linq;
 using Microsoft.Xna.Framework;
 using Newtonsoft.Json.Linq;
 using StardewPilot.Autopilot;
+using StardewPilot.Memory;
 using StardewValley;
 using StardewValley.Internal;
 
@@ -27,9 +28,9 @@ internal static class ActionTools
                 Description = description,
                 InputSchema = schema,
                 ReadOnly = false,
-                AsyncHandler = async args =>
+                AsyncHandler = async (args, autonomous) =>
                 {
-                    JobResult result = await runner.Start(name, build(args), args);
+                    JobResult result = await runner.Start(name, build(args), args, autonomous);
                     return result.ToJson();
                 },
             });
@@ -79,8 +80,23 @@ internal static class ActionTools
             Schema.Object(
                 ("item", Schema.String("Item name, for example 'Cauliflower Seeds'."), true),
                 ("count", Schema.Integer("How many to buy."), true),
-                ("shop", Schema.Enum("Optional shop id. Default: the first shop that sells it. Traveler is the Traveling Cart in the forest (Fridays and Sundays until 8pm).", "SeedShop", "Joja", "FishShop", "Blacksmith", "AnimalShop", "Saloon", "Carpenter", "Hospital", "Traveler"), false)),
-            a => ctx => macros.Buy(ctx, a.Str("item")!, Math.Max(1, a.Int("count") ?? 1), a.Str("shop")));
+                ("shop", Schema.Enum("Optional shop id. Default: the first shop that sells it. Traveler is the Traveling Cart in the forest (Fridays and Sundays until 8pm).", "SeedShop", "Joja", "FishShop", "Blacksmith", "AnimalShop", "Saloon", "Carpenter", "Hospital", "Traveler"), false),
+                ("purpose", Schema.Enum("Use campaign for purchases that advance a campaign, player_order for a purchase the player requested (including orders carried forward in a plan or notes), and general for other shopping. Default general.",
+                    "campaign", "player_order", "general"), false)),
+            a =>
+            {
+                PurchasePurpose purpose = a["purpose"] switch
+                {
+                    null => PurchasePurpose.General,
+                    JValue { Value: "general" } => PurchasePurpose.General,
+                    JValue { Value: "campaign" } => PurchasePurpose.Campaign,
+                    JValue { Value: "player_order" } => PurchasePurpose.PlayerOrder,
+                    _ => throw new ToolError("Purchase purpose must be general, campaign, or player_order."),
+                };
+                return ctx => macros.Buy(ctx, a.Str("item")!, Math.Max(1, a.Int("count") ?? 1), a.Str("shop"), purpose);
+            });
+
+        Action("buy_mermaid_pendant", I18n.Get("tool.buy-mermaid-pendant"), Schema.Object(), _ => macros.BuyMermaidPendant);
 
         Action("buy_backpack", I18n.Get("tool.buy-backpack"), Schema.Object(), _ => macros.BuyBackpack);
 
@@ -162,7 +178,7 @@ internal static class ActionTools
             a => ctx => macros.TalkTo(ctx, a.Str("npc")!));
 
         Action("give_gift",
-            "Walk to a villager and give them an item from the backpack. Asks the player first unless they gave standing permission.",
+            "Walk to a villager and give them an item from the backpack. Bouquets, Wilted Bouquets, Mermaid’s Pendants, and roommate proposals always need an explicit yes and are refused in a holiday.",
             Schema.Object(
                 ("npc", Schema.String("Villager name."), true),
                 ("item", Schema.String("Item name."), true)),
@@ -179,6 +195,17 @@ internal static class ActionTools
             "Go down into the mines a number of floors: takes ladders, breaks rocks with the pickaxe to find them, and fights monsters next to the farmer with the weapon. Stops when health or energy is low.",
             Schema.Object(("floors", Schema.Integer("How many floors to go down. Default 3."), false)),
             a => ctx => Mining.Descend(ctx, macros.Config, Math.Clamp(a.Int("floors") ?? 3, 1, 20)));
+
+        Action(ExpeditionRules.Job,
+            "Ask the player to approve a Valley Mines expedition. The job can eat the specified backpack food and leaves at its target floor, health threshold, leave-by time, or a full backpack. Unavailable in holidays.",
+            Schema.Object(
+                ("targetFloor", Schema.Integer("Target floor, 1–120."), true),
+                ("turnBackHealth", Schema.Integer("Retreat at this percentage of max health, 30–70."), true),
+                ("leaveBy", Schema.Integer("Time in game HHMM, between 600 and 2000, in ten-minute increments."), true),
+                ("food", Schema.Array(Schema.Object(("item", Schema.String("Backpack food name or item id."), true),
+                    ("count", Schema.Integer("Maximum number of this food to eat."), true)), "Allowed foods. Use an empty array to allow no food."), true)),
+            a => ctx => macros.StartExpedition(ctx, a.Int("targetFloor") ?? 0, a.Int("turnBackHealth") ?? 0,
+                a.Int("leaveBy") ?? 0, a["food"] as JArray ?? throw new ToolError(I18n.Get("expedition.food-invalid"))));
 
         var chores = new Chores(macros);
 

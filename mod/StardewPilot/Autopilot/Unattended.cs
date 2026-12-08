@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using StardewPilot.Tools;
 using StardewModdingAPI;
 using StardewPilot.Guide;
 using StardewPilot.Memory;
@@ -11,8 +13,7 @@ namespace StardewPilot.Autopilot;
 /// <summary>
 /// With <c>SelfPlay.Unattended</c> on, nobody is at the keyboard: the mod does what the player would have to,
 /// so self-play does not stop at a screen that waits for a click. Closes the night screens (shipping, level-up,
-/// choosing a profession by a fixed table), clicks through plain dialogue, answers event questions with the first
-/// answer, skips skippable events, and closes any other menu left open for a minute. Every choice is noted for the
+/// choosing a profession by a fixed table), clicks through plain dialogue, asks the copilot to answer event questions, skips skippable events, and closes any other menu left open for a minute. Every choice is noted for the
 /// day record and the chat. It never touches the mod's own questions, a running job's menus, or the save screen.
 /// </summary>
 internal sealed class Unattended
@@ -34,16 +35,25 @@ internal sealed class Unattended
     private Event? ev;
     private int eventSince;
     private bool started;
-    private DialogueBox? answered;
+    private Response[]? answered;
+    private EventQuestion? question;
+    private Response[]? pendingResponses;
+    private string? lastSpeaker;
+    /// <summary>The last plain line before a question: heart-event questions often show their question there and none in the box.</summary>
+    private string? lastLine;
+    private readonly Action<EventQuestion> pushQuestion;
+    private readonly Func<CampaignState> campaigns;
 
-    public Unattended(IReflectionHelper reflection, IMonitor monitor)
+    public Unattended(IReflectionHelper reflection, IMonitor monitor, Func<CampaignState> campaigns, Action<EventQuestion> pushQuestion)
     {
         this.reflection = reflection;
         this.monitor = monitor;
+        this.campaigns = campaigns;
+        this.pushQuestion = pushQuestion;
     }
 
     /// <summary>Called every half second to handle unattended screens or events blocking self-play bedtime.</summary>
-    public void Tick(SelfPlay selfPlay, JobRunner runner, bool unattended, bool bedtimeDue, bool othersAsleep = false)
+    public void Tick(SelfPlay selfPlay, JobRunner runner, bool unattended, bool bedtimeDue, bool othersAsleep = false, bool recoveringFromDeath = false)
     {
         int now = Game1.ticks;
         if (unattended && !this.started)
@@ -56,19 +66,26 @@ internal sealed class Unattended
         {
             this.menu = m;
             this.menuSince = now;
+            this.question = null;
+            this.answered = null;
         }
         if (!ReferenceEquals(Game1.CurrentEvent, this.ev))
         {
             this.ev = Game1.CurrentEvent;
             this.eventSince = now;
+            this.lastSpeaker = null;
+            this.lastLine = null;
+            this.question = null;
         }
         int menuAge = now - this.menuSince;
 
         try
         {
-            if ((bedtimeDue || m == null) && Game1.eventUp && this.ev is { } e && now - this.eventSince >= 120
+            if (!recoveringFromDeath && (bedtimeDue || m is null or DialogueBox) && Game1.eventUp && this.ev is { } e && now - this.eventSince >= 120
                 && BedtimeRules.ShouldSkipEvent(selfPlay.Enabled, unattended, bedtimeDue, Game1.timeOfDay,
-                    e.isFestival, e.skippable, e.skipped, othersAsleep))
+                    e.isFestival, e.skippable, e.skipped, othersAsleep)
+                && !(unattended && EventAnswerRules.ProtectsEvent(e.actors.Select(actor => actor.Name),
+                    this.campaigns().Active.Select(entry => (entry.Target.Kind, entry.Target.Subject)))))
             {
                 this.Note(selfPlay, "event-skipped", $"Skipped the event {e.id}.");
                 // As the game's own skip button does.
@@ -78,10 +95,16 @@ internal sealed class Unattended
                 return;
             }
             if (!unattended)
+            {
+                this.question = null;
                 return;
+            }
 
             switch (m)
             {
+                case ItemListMenu items when recoveringFromDeath && menuAge >= 120:
+                    items.exitThisMenu();
+                    return;
                 case LevelUpMenu level when menuAge >= 120:
                     this.LevelUp(level, selfPlay);
                     return;
@@ -91,9 +114,10 @@ internal sealed class Unattended
                     if (menuAge < 270)
                         this.Note(selfPlay, "night-screen", "Closed the shipping summary.");
                     return;
-                case DialogueBox box when (!runner.IsRunning || runner.WaitingForScreen
-                    || (runner.GoingToBed && Game1.eventUp && Game1.CurrentEvent is { isFestival: false, skippable: false }))
-                    && menuAge >= 90:
+                case DialogueBox box when Game1.eventUp && this.ev is { isFestival: false } && now - this.eventSince >= 120 && menuAge >= 90:
+                    this.Dialogue(box, selfPlay, menuAge);
+                    return;
+                case DialogueBox box when !Game1.eventUp && (!runner.IsRunning || runner.WaitingForScreen) && menuAge >= 90:
                     this.Dialogue(box, selfPlay, menuAge);
                     return;
                 case null:
@@ -159,8 +183,14 @@ internal sealed class Unattended
         string text = box.getCurrentString() ?? "";
         if (text.StartsWith("StardewPilot:", StringComparison.Ordinal))
             return; // the mod's own question answers itself (it times out as "no")
+        if (box.characterDialogue?.speaker?.displayName is { Length: > 0 } speaker)
+            this.lastSpeaker = speaker;
         if (!box.isQuestion)
         {
+            this.question = null;
+            this.answered = null;
+            if (!string.IsNullOrWhiteSpace(text))
+                this.lastLine = text;
             box.receiveLeftClick(0, 0);
             if (menuAge < 120)
                 selfPlay.Count("dialogue-clicked");
@@ -168,18 +198,17 @@ internal sealed class Unattended
         }
         if (Game1.eventUp && box.responses.Length > 0)
         {
-            // An event that waits for an answer cannot go on without one. Answer each box once, after it has opened.
-            if (box.transitioning || ReferenceEquals(box, this.answered))
+            if (box.transitioning || ReferenceEquals(box.responses, this.answered))
                 return;
-            string? eventId = Game1.CurrentEvent?.id;
-            box.selectedResponse = 0;
-            box.receiveLeftClick(0, 0);
-            this.answered = box;
-            string answer = box.responses[0].responseText;
-            selfPlay.Choices.Add(new EventAnswerChoice(answer, eventId));
-            this.Note(selfPlay, "event-answer", $"Answered \"{answer}\" in an event.");
-            // Some event answers last (a cave's mushrooms or bats): tell the player what was chosen for them.
-            ChatLog.Add(ChatSender.System, I18n.Get("unattended.event-answer", new { answer }));
+            if (this.question == null || !ReferenceEquals(this.pendingResponses, box.responses))
+            {
+                this.pendingResponses = box.responses;
+                this.question = new EventQuestion(Guid.NewGuid().ToString("N"), EventAnswerRules.QuestionText(text, this.lastLine), this.lastSpeaker,
+                    box.responses.Select(response => response.responseText).ToArray(), DateTimeOffset.UtcNow);
+                this.pushQuestion(this.question);
+            }
+            if (this.question.TimedOut(DateTimeOffset.UtcNow))
+                this.Choose(box, selfPlay, this.question, 0, "fallback");
         }
         else if (menuAge >= 60 * 30)
         {
@@ -188,6 +217,41 @@ internal sealed class Unattended
             this.Note(selfPlay, "question-closed", $"Closed a question nobody answered: \"{Short(text)}\".");
             box.closeDialogue();
         }
+    }
+
+    public object Answer(SelfPlay selfPlay, bool unattended, string? id, int? number)
+    {
+        if (!unattended || !selfPlay.Enabled || !Game1.eventUp || this.ev != Game1.CurrentEvent
+            || this.question is not { } pending || pending.TimedOut(DateTimeOffset.UtcNow) || this.menu is not DialogueBox box
+            || Game1.activeClickableMenu != box || !box.isQuestion || !ReferenceEquals(this.pendingResponses, box.responses)
+            || box.transitioning)
+            throw new ToolError(I18n.Get("event.question-gone"));
+        if (id == null || number == null || pending.AnswerIndex(id, number.Value) is not int index)
+            throw new ToolError(I18n.Get("event.invalid-answer"));
+        if (!this.Choose(box, selfPlay, pending, index, "copilot"))
+            throw new ToolError(I18n.Get("event.question-opening"));
+        return new { answer = pending.Answers[index], selectedBy = "copilot" };
+    }
+
+    private bool Choose(DialogueBox box, SelfPlay selfPlay, EventQuestion pending, int index, string chosenBy)
+    {
+        Response[] responses = box.responses;
+        box.selectedResponse = index;
+        box.receiveLeftClick(0, 0);
+        if (Game1.activeClickableMenu == box && !box.transitioning)
+        {
+            box.selectedResponse = index;
+            box.receiveLeftClick(0, 0);
+        }
+        if (Game1.activeClickableMenu == box && !box.transitioning)
+            return false;
+        this.question = null;
+        this.answered = responses;
+        string answer = pending.Answers[index];
+        selfPlay.Choices.Add(new EventAnswerChoice(answer, this.ev?.id, chosenBy, pending.Speaker, pending.Text));
+        this.Note(selfPlay, "event-answer", $"{chosenBy} answered \"{answer}\" in an event.");
+        ChatLog.Add(ChatSender.System, I18n.Get(chosenBy == "copilot" ? "event.copilot-answer" : "unattended.event-answer", new { answer }));
+        return true;
     }
 
     private void Note(SelfPlay selfPlay, string kind, string what)

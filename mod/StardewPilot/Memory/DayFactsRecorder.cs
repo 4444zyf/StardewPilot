@@ -23,6 +23,8 @@ internal sealed class DayFactsRecorder
     private MineDepths mineDepths = new();
     private readonly Dictionary<string, int> minutes = new();
     private string? lastControl;
+    public int Deaths { get; set; }
+    public bool PassedOut { get; set; }
 
     public void StartDay()
     {
@@ -41,6 +43,8 @@ internal sealed class DayFactsRecorder
         this.mineDepths = new();
         this.minutes.Clear();
         this.lastControl = null;
+        this.Deaths = 0;
+        this.PassedOut = false;
     }
 
     public void Visit(GameLocation? location)
@@ -89,6 +93,8 @@ internal sealed class DayFactsRecorder
             HoldingsStart = start.Holdings,
             HoldingsAtBed = Holdings(),
             MineDepths = this.mineDepths,
+            Deaths = this.Deaths,
+            PassedOut = this.PassedOut,
             FarmPurchaseDetails = purchases.Total() > 0 ? purchases : null,
         };
         return facts.WithShipping(Shipping(shipping));

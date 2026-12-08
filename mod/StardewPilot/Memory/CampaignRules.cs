@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace StardewPilot.Memory;
 
@@ -26,7 +27,23 @@ internal sealed class CampaignState
             return new();
         try
         {
-            CampaignState? state = JsonSerializer.Deserialize<CampaignState>(data);
+            if (JsonNode.Parse(data) is not JsonObject root)
+                return new();
+            static void DropUnknown(JsonArray entries)
+            {
+                for (int i = entries.Count - 1; i >= 0; i--)
+                    if (entries[i] is JsonObject entry && entry["Target"] is JsonObject target
+                        && target["Kind"] is JsonValue value && value.TryGetValue(out string? kind)
+                        && !CampaignRules.KnownKind(kind))
+                        entries.RemoveAt(i);
+            }
+            if (root["Active"] is JsonArray active)
+                DropUnknown(active);
+            if (root["Milestones"] is JsonObject milestones)
+                foreach (var (_, day) in milestones)
+                    if (day is JsonArray entries)
+                        DropUnknown(entries);
+            CampaignState? state = root.Deserialize<CampaignState>();
             if (state?.Active == null || state.Gold == null || state.Milestones == null
                 || state.Active.Count > CampaignRules.Maximum
                 || state.Active.Any(e => e?.Target == null || e.Target.Subject == null ||
@@ -76,9 +93,12 @@ internal static class CampaignRules
     public const int PointsPerHeart = 250;
     public const int MaximumHearts = 14;
 
+    public static bool KnownKind(string? kind) => kind is "bundles" or "friendship" or "money" or "skill" or "mines" or "marriage";
+
     public static bool ValidTarget(string kind, int amount, int? deadline, int friendshipCap = MaximumHearts) => kind switch
     {
         "bundles" => amount == 0 && deadline == null,
+        "marriage" => amount == 0 && (deadline == null || deadline > 0),
         "friendship" => amount >= 1 && amount <= Math.Min(friendshipCap, MaximumHearts) && (deadline == null || deadline > 0),
         "money" => amount > 0 && deadline > 0,
         "skill" => amount is >= 1 and <= 10 && deadline == null,

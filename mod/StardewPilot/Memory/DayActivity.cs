@@ -12,7 +12,9 @@ internal abstract record PlayerChoice(string Kind);
 [JsonObject(NamingStrategyType = typeof(CamelCaseNamingStrategy))]
 internal sealed record ProfessionChoice(string Skill, int Level, string Profession, int SkillId, string ProfessionKey) : PlayerChoice("profession");
 [JsonObject(NamingStrategyType = typeof(CamelCaseNamingStrategy))]
-internal sealed record EventAnswerChoice(string Answer, string? Event) : PlayerChoice("event-answer");
+internal sealed record EventAnswerChoice(string Answer, string? Event, string ChosenBy, string? Speaker, string Question) : PlayerChoice("event-answer");
+[JsonObject(NamingStrategyType = typeof(CamelCaseNamingStrategy))]
+internal sealed record DeathChoice(DeathLoss Loss) : PlayerChoice("death");
 [JsonObject(NamingStrategyType = typeof(CamelCaseNamingStrategy))]
 internal sealed record QuestionClosedChoice(string Question) : PlayerChoice("question-closed");
 [JsonObject(NamingStrategyType = typeof(CamelCaseNamingStrategy))]

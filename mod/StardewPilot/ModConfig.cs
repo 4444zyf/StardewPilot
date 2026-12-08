@@ -67,6 +67,7 @@ public sealed class ModConfig
 
     public FarmhandConfig Farmhand { get; set; } = new();
 
+    internal int EarnedSpendLimit { get; set; }
     internal Memory.HolidaySession? Holiday { get; set; }
     internal bool IsUnattended => this.SelfPlay.Unattended || this.Holiday?.Active == true;
 

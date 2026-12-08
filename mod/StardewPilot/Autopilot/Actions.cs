@@ -128,7 +128,20 @@ internal static class Actions
     {
         Face(tile);
         Game1.player.lastClick = new Vector2(tile.X * 64 + 32, tile.Y * 64 + 32);
-        return Game1.tryToCheckAt(new Vector2(tile.X, tile.Y), Game1.player);
+        return WithoutRelationshipItem(() => Game1.tryToCheckAt(new Vector2(tile.X, tile.Y), Game1.player));
+    }
+
+    public static bool WithoutRelationshipItem(Func<bool> interact)
+    {
+        Farmer farmer = Game1.player;
+        bool HoldingRelationshipItem() => farmer.ActiveObject is { } item && PermissionRules.ForGift(item.QualifiedItemId,
+            item.GetContextTags().Any(tag => tag.StartsWith("propose_roommate_", StringComparison.Ordinal))) == Permission.RelationshipGift;
+        void SetStowed(bool stowed)
+        {
+            farmer.netItemStowed.Value = stowed;
+            farmer.UpdateItemStow();
+        }
+        return PermissionRules.WithoutRelationshipItem(HoldingRelationshipItem, farmer.netItemStowed.Value, SetStowed, interact);
     }
 
     /// <summary>Place the held object (seed, fertilizer) on a neighbouring tile.</summary>

@@ -7,7 +7,7 @@ namespace StardewPilot.Memory;
 
 internal enum HolidayState { Active, Paused, Ended }
 internal enum HolidayEnd { Date, Tokens, Stalled, Player }
-internal enum HolidaySpendSite { Buy, Backpack, Confirm, VaultApproval, VaultPayment }
+internal enum HolidaySpendSite { Buy, Backpack, Confirm, VaultApproval, VaultPayment, Mariner }
 internal enum HolidayItemSite { Ship, Overflow, Gift, Bundle }
 
 internal sealed record HolidayContract(Guid Id, int FirstDay, int LastDay, string Goal, bool Ship, bool Gifts,
@@ -25,7 +25,7 @@ internal sealed record HolidayCheckpoint(Guid Id, HolidayItem[] Floor, int Days,
 internal sealed record HolidayStatus(HolidayContract Contract, HolidayCheckpoint Start, string Copy,
     bool PreviousFocusPause, int GoldStart, long HoldingsStart, HolidayState State = HolidayState.Active,
     long Tokens = 0, long Seconds = 0, HolidayEnd? Reason = null, bool HoldClock = false,
-    string? ReportPath = null, int EndDay = 0, long ApprovedAt = 0);
+    string? ReportPath = null, int EndDay = 0, long ApprovedAt = 0, int? Refusals = null);
 
 internal static class HolidayRules
 {

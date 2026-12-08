@@ -37,15 +37,16 @@ export function environmentWarnings(logs) {
   ].filter(([pattern]) => logs.some(log => pattern.test(log))).map(([, warning]) => warning);
 }
 
-function dayMetrics(day, record, watcher, earliestBedTime) {
-  if (!record) return { ...day, recorded: false };
+function dayMetrics(day, record, facts, watcher, earliestBedTime) {
+  const deaths = facts?.deaths ?? record?.deaths ?? null;
+  if (!record) return { ...day, recorded: false, deaths, collapsed: facts?.passedOut ?? watcher?.collapsed ?? null };
   const events = record.events ?? {};
   const lines = (record.jobs ?? []).map(line => jobPattern.exec(line)).filter(Boolean);
   const bedTime = gameTime(record.bedTime ?? record.bedtime ?? watcher?.bedTime ??
     lines.findLast(line => line[2].startsWith("go_to_bed") && line[3] === "done")?.[1]);
   const mentionedCollapse = [...(record.actedForPlayer ?? []), ...lines.map(line => line[0])]
     .some(line => !line.startsWith("last night:") && collapsedText.test(line));
-  const collapsed = record.collapsed ?? (mentionedCollapse ? true : watcher?.collapsed ?? null);
+  const collapsed = facts?.passedOut ?? record.collapsed ?? (mentionedCollapse ? true : watcher?.collapsed ?? null);
   const earlyBeds = record.earlyBeds ?? events["early-bed"] ??
     (typeof record.earlyBed === "boolean" ? Number(record.earlyBed) : null) ??
     (bedTime !== null ? Number(collapsed !== true && bedTime < earliestBedTime) : null);
@@ -55,7 +56,7 @@ function dayMetrics(day, record, watcher, earliestBedTime) {
       [outcome, events[`job-${outcome}`] ?? lines.filter(line => line[3] === outcome).length])),
     gatheringJobs: record.gatheringJobs ?? null,
     backpackStops: record.fullBackpackStops ?? null,
-    collapsed, bedTime, earlyBeds,
+    collapsed, deaths, bedTime, earlyBeds,
     halts: record.halts ?? events.halt ?? Number(record.selfPlayAtEnd === false || Boolean(record.stopReason)),
     stopReason: record.stopReason ?? null,
     requests: record.requests ?? null,
@@ -106,7 +107,7 @@ export function resultFor({ meta, mornings, records, facts = new Map(), watchers
   const start = mornings[0];
   const last = mornings.at(-1);
   const completed = start && last ? dayNumber(last.date) - dayNumber(start.date) : 0;
-  const days = mornings.slice(0, -1).map(day => dayMetrics(day, records.get(day.date), watchers.get(day.date), meta.earliestBedTime));
+  const days = mornings.slice(0, -1).map(day => dayMetrics(day, records.get(day.date), facts.get(day.date), watchers.get(day.date), meta.earliestBedTime));
   if (meta.player !== "pi") {
     for (const day of days) {
       day.requests = usage.byDay?.[day.date] ?? null;
@@ -137,7 +138,9 @@ export function resultFor({ meta, mornings, records, facts = new Map(), watchers
     jobs: Object.fromEntries(["done", "failed", "partial"].map(outcome => [outcome, sum(day => day.jobs[outcome])])),
     gatheringJobs, fullBackpackStops, backpackRateUnknownDays,
     fullBackpackStopsPer100GatheringJobs: !backpackRateUnknownDays && gatheringJobs ? 100 * fullBackpackStops / gatheringJobs : null,
-    collapses: sum(day => Number(day.collapsed === true)), collapseUnknownDays: completed - played.filter(day => day.collapsed !== null).length,
+    collapses: days.filter(day => day.collapsed === true).length, collapseUnknownDays: completed - days.filter(day => day.collapsed !== null).length,
+    deaths: days.reduce((total, day) => total + (day.deaths ?? 0), 0),
+    deathUnknownDays: completed - days.filter(day => day.deaths !== null).length,
     earlyBeds: sum(day => day.earlyBeds), earlyBedUnknownDays: completed - played.filter(day => day.earlyBeds !== null).length,
     halts: sum(day => day.halts), requests, requestUnit: meta.player === "pi" ? "model" : "bridge",
     tokens: meta.player === "pi" ? Math.max(sum(day => day.tokens), usage.tokens ?? 0) : usage.tokens ?? null,
@@ -169,8 +172,8 @@ export function leagueTable(entries, repeats = 3) {
   const rows = [
     "# Self-play league", "",
     "Rates use recorded days where required. Luck and weather are in play order.", "",
-    "| Entry | Repeat | Days | Campaign progress | End gold | Farm purchases (g) | End gold + purchases | Failed/day | Partial/day | Backpack stops / 100 gathering jobs | Collapses | Early beds | Requests/day | Tokens/day | Real minutes/day | Weather / luck |",
-    "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+    "| Entry | Repeat | Days | Campaign progress | End gold | Farm purchases (g) | End gold + purchases | Failed/day | Partial/day | Backpack stops / 100 gathering jobs | Collapses | Deaths | Early beds | Requests/day | Tokens/day | Real minutes/day | Weather / luck |",
+    "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
   ];
   const completed = entries.filter(entry => entry.result?.daysRequested > 0 &&
     entry.result.daysCompleted === entry.result.daysRequested);
@@ -186,7 +189,7 @@ export function leagueTable(entries, repeats = 3) {
       r.moneyEnd, r.unpricedFarmChanges?.length ? `${r.farmPurchaseGold} (partial)` : r.farmPurchaseGold,
       r.moneyPlusFarmPurchases, rate(r.jobs?.failed, r.recordsCollected), rate(r.jobs?.partial, r.recordsCollected),
       r.backpackRateUnknownDays ? "incomplete" : r.fullBackpackStopsPer100GatheringJobs?.toFixed(2),
-      observed(r.collapses, r.collapseUnknownDays), observed(r.earlyBeds, r.earlyBedUnknownDays),
+      observed(r.collapses, r.collapseUnknownDays), observed(r.deaths, r.deathUnknownDays), observed(r.earlyBeds, r.earlyBedUnknownDays),
       `${rate(requests, r.requestUnit === "bridge" ? r.daysCompleted : r.recordsCollected)} (${r.requestUnit})`,
       rate(tokens, r.requestUnit === "bridge" ? r.daysCompleted : r.recordsCollected),
       rate(r.realMinutes, r.daysCompleted),

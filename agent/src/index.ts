@@ -36,6 +36,10 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 	let currentCtx: ExtensionContext | undefined;
 	let settings: BridgeSettings = {};
 	let running = false;
+	let autonomousTurn = false;
+	// Later self-play turns can still be carrying out instructions from this conversation.
+	let playerDirectedSession = false;
+	let eventAnswerDue = 0;
 	let runKind: "reply" | "tip" | "briefing" = "reply";
 	const queuedTips: TipTrigger[] = [];
 	const readOnly = new Set<string>();
@@ -112,14 +116,16 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 				async execute(_toolCallId, params, signal) {
 					const c = await ensureConnected();
 					if (!c) throw new Error(`Not connected to the game: ${lastError}`);
-					if (isAction && (dayClosed || newDayPending)) {
+					if (isAction && tool.name !== "answer_event" && (dayClosed || newDayPending)) {
 						return { content: [{ type: "text", text: DAY_OVER }], details: undefined, isError: true, terminate: true };
 					}
 					// Escape in pi aborts the call; stop the job in the game too.
 					const onAbort = () => void c.callTool("stop_autopilot", {}).catch(() => {});
 					if (isAction) signal?.addEventListener("abort", onAbort, { once: true });
 					try {
-						const result = await c.callTool(tool.name, (params ?? {}) as Record<string, unknown>, isAction ? ACTION_TIMEOUT_MS : undefined, requestDate);
+						const autonomousPurchase = tool.name === "buy_items" && autonomousTurn && !playerDirectedSession;
+						const result = await c.callTool(tool.name, (params ?? {}) as Record<string, unknown>, isAction ? ACTION_TIMEOUT_MS : undefined, requestDate, autonomousPurchase ? true : undefined);
+						if (tool.name === "answer_event" && !result.isError) eventAnswerDue = 0;
 						const sleeping = tool.name === "go_to_bed" && acceptedBed(result);
 						if (sleeping && !newDayPending) endDay();
 						if (isGameAction(tool.name) && actionFailed(result)) failedActions++;
@@ -129,7 +135,7 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 							details: undefined,
 							isError: result.isError === true,
 							// Going to bed ends the day: end this run so the next day starts in a fresh session.
-							terminate: sleeping || dayClosed || newDayPending ? true : undefined,
+							terminate: sleeping || (Date.now() >= eventAnswerDue && (dayClosed || newDayPending)) ? true : undefined,
 						};
 					} finally {
 						signal?.removeEventListener("abort", onAbort);
@@ -203,6 +209,7 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 				? `[The player read this morning's offer to save the routine "${p.learnedRoutineOffer}".]\n${p.text}`
 				: p.text;
 			// The player typed in the private in-game overlay. An answer ends a wait: self-play goes on after this reply.
+			playerDirectedSession = true;
 			if (waitingForPlayer) setWaiting(false);
 			// Steer, not follow up: the player (or, for an invited farmhand, the host's new assignment) should change the work
 			// after the current tool call, not after a whole self-play turn of several jobs.
@@ -211,6 +218,12 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 				runKind = "reply";
 				pi.sendUserMessage(message);
 			}
+		} else if (method === "event/question") {
+			const message = eventQuestionMessage(params);
+			if (!message) return;
+			eventAnswerDue = Date.now() + 60_000;
+			if (running) pi.sendUserMessage(message, { deliverAs: "steer" });
+			else pi.sendUserMessage(message);
 		} else if (method === "tips/trigger") {
 			queuedTips.push(p as unknown as TipTrigger);
 			if (!running) startNextTip();
@@ -265,7 +278,7 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 	/** Tools that make the farmer act (not reads, memory writes or self-play switches). */
 	function isGameAction(name: string): boolean {
 		// go_to_bed is a safety action (passing out costs gold): never blocked by the re-plan limit.
-		return !readOnly.has(name) && !name.startsWith("write_") && !["set_self_play", "stop_autopilot", "go_to_bed", "save_routine", "save_learned_routine", "forget_routine", "schedule_routine", "unschedule_routine"].includes(name);
+		return !readOnly.has(name) && !name.startsWith("write_") && !["answer_event", "remove_earned_spend_limit", "set_self_play", "stop_autopilot", "go_to_bed", "save_routine", "save_learned_routine", "forget_routine", "schedule_routine", "unschedule_routine"].includes(name);
 	}
 
 	function takeRecoveryNote(): string {
@@ -378,7 +391,7 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 
 	pi.on("turn_end", (_event, ctx) => {
 		// Pi's terminate hint only applies when every result in the batch sets it.
-		if (dayClosed || newDayPending || actionLimitBlocked) ctx.abort();
+		if (Date.now() >= eventAnswerDue && (dayClosed || newDayPending || actionLimitBlocked)) ctx.abort();
 	});
 
 	pi.on("tool_execution_start", async (event) => {
@@ -406,6 +419,7 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 
 	pi.on("agent_settled", async (event) => {
 		running = false;
+		autonomousTurn = false;
 		runKind = "reply";
 		client?.notify("agent/status", { busy: false });
 		if (newDayPending) return startNewDay();
@@ -470,8 +484,8 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 		if (!registered.has(event.toolName)) {
 			return { block: true, reason: `${event.toolName} is not a Stardew tool and is disabled in StardewPilot.` };
 		}
-		if (!readOnly.has(event.toolName) && (dayClosed || newDayPending))
-			return { block: true, reason: DAY_OVER, terminate: true };
+		if (!readOnly.has(event.toolName) && event.toolName !== "answer_event" && (dayClosed || newDayPending))
+			return { block: true, reason: DAY_OVER, terminate: Date.now() >= eventAnswerDue };
 		// At most two re-plans: after three failed actions, stop acting and explain.
 		if (isGameAction(event.toolName) && failedActions >= MAX_FAILED_ACTIONS) {
 			if (selfPlay) actionLimitBlocked = true;
@@ -480,16 +494,21 @@ export function createStardewPilot(pi: ExtensionAPI, connector: Connector) {
 				reason: `${failedActions} actions have failed in a row. Do not try again: stop and tell the player what went wrong and what they could do.`,
 				// In self-play the turn ends here: the count only resets on a new turn, and a model that keeps looking
 				// things up "until the lock clears" would hold the clock still for the rest of the run.
-				...(selfPlay ? { terminate: true } : {}),
+				...(selfPlay && Date.now() >= eventAnswerDue ? { terminate: true } : {}),
 			};
 		}
+	});
+
+	pi.on("input", (event) => {
+		if (event.source !== "extension") playerDirectedSession = true;
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
 		currentCtx = ctx;
 		// The day's first run, started by the seed with the morning briefing: its answer is the briefing.
-		const custom = event as { messageType?: string; message?: { customType?: string } };
-		if (custom.messageType === "custom" && custom.message?.customType === BRIEFING_MESSAGE) runKind = "briefing";
+		autonomousTurn = event.messageType === "custom"
+			&& (event.message.customType === "stardew-selfplay" || event.message.customType === "stardew-day");
+		if (event.messageType === "custom" && event.message.customType === BRIEFING_MESSAGE) runKind = "briefing";
 		const c = await ensureConnected();
 		lockDownTools();
 		return {
@@ -566,6 +585,22 @@ function acceptedBed(result: { content: Array<{ text: string }>; isError?: boole
 	}
 }
 
+/** A cutscene question is a steer so it can interrupt a run after the current tool. */
+export function eventQuestionMessage(payload: unknown): string | undefined {
+	if (typeof payload !== "object" || payload === null || !("id" in payload) || typeof payload.id !== "string"
+		|| !("question" in payload) || typeof payload.question !== "string"
+		|| !("answers" in payload) || !Array.isArray(payload.answers) || payload.answers.length === 0
+		|| !payload.answers.every((answer: unknown) => typeof answer === "string")) return;
+	const speaker = "speaker" in payload && typeof payload.speaker === "string" ? payload.speaker : "Unknown";
+	return [
+		"[Unattended event question]",
+		`Call answer_event now with questionId ${JSON.stringify(payload.id)} and the number of your choice. You have 60 seconds from when the question opened.`,
+		`Speaker: ${speaker}`,
+		payload.question,
+		...payload.answers.map((answer, index) => `${index + 1}. ${answer}`),
+	].join("\n");
+}
+
 interface TipTrigger {
 	kind: string;
 	important?: boolean;
@@ -626,6 +661,8 @@ interface MemorySeed {
 	lessons?: string | null;
 	lessonScorecard?: string | null;
 	forecast?: string | null;
+	almanac?: string[] | null;
+	deathLosses?: string[] | null;
 	trouble?: Array<{ cause: string; failedJobs: number; days: number; example?: string }> | null;
 	habits?: string[] | null;
 	routines?: { names: string[]; note: string } | null;
@@ -665,6 +702,8 @@ export function daySeedMessage(seed: MemorySeed): string {
 	if (seed.lessons) parts.push(`Your lessons from earlier trouble (follow them today):\n${seed.lessons}`);
 	if (seed.lessonScorecard) parts.push(seed.lessonScorecard);
 	if (seed.forecast) parts.push(seed.forecast);
+	if (seed.selfPlay?.enabled && seed.deathLosses?.length) parts.push(seed.deathLosses.join("\n"));
+	if (seed.selfPlay?.enabled && seed.almanac?.length) parts.push(`Almanac:\n${seed.almanac.join("\n")}`);
 	if (seed.trouble?.length)
 		parts.push(
 			`Trouble in your last self-played days (computed by the mod from your failed jobs, most repeated first):\n${seed.trouble

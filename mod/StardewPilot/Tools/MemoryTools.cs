@@ -181,7 +181,7 @@ internal static class MemoryTools
         }
     }
 
-    public static object Snapshot(MemoryStore memory, SelfPlay selfPlay, ModConfig cfg, List<string> habits, List<string> routines, CampaignView[]? campaigns = null) => new
+    public static object Snapshot(MemoryStore memory, SelfPlay selfPlay, ModConfig cfg, List<string> habits, List<string> routines, CampaignView[]? campaigns = null, bool includesBriefing = false) => new
     {
         date = MemoryStore.DateKey(),
         goal = memory.EffectiveGoal(cfg) is { Length: > 0 } goal ? goal : null,
@@ -191,6 +191,7 @@ internal static class MemoryTools
         lessons = memory.Lessons.Trim().Length > 0 ? memory.Lessons.Trim() : null,
         trouble = TroubleDigest(memory),
         lessonScorecard = memory.LessonScore(),
+        almanac = !includesBriefing && Almanac.Lines(cfg) is { Length: > 0 } warnings ? warnings : null,
         forecast = ForecastRules.SeedLine(cfg.Forecast, () => memory.ForecastRecord()),
         campaigns = campaigns ?? Campaigns.Build(memory, cfg),
         todayPlan = memory.TodayPlan.Length > 0 ? memory.TodayPlan : null,

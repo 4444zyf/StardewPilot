@@ -315,7 +315,7 @@ internal sealed class RoutineService
                     ("change", Schema.Enum("What to change.", "drop", "count", "widen"), true),
                     ("step", Schema.Integer("The step's number in the proposal."), true),
                     ("count", Schema.Integer("The new count, for change 'count'."), false)), "Changes the player asked for. Default none."), false)),
-            AsyncHandler = async args =>
+            AsyncHandler = async (args, _) =>
             {
                 object? refused = this.PrepareSave(args, out Task<JobResult>? job);
                 if (refused != null)
@@ -330,7 +330,7 @@ internal sealed class RoutineService
             Description = "Save the routine offered in this morning's mailbox letter. Call only when the player says yes to that offer in chat. " +
                 "The game shows the steps and saves only after the player confirms in-game. Requires an attended game.",
             ReadOnly = false,
-            AsyncHandler = async _ => (await this.PrepareLearnedSave()).ToJson(),
+            AsyncHandler = async (_, _) => (await this.PrepareLearnedSave()).ToJson(),
         });
         registry.Add(new ToolDef
         {
@@ -361,7 +361,7 @@ internal sealed class RoutineService
                 ("days", Schema.Array(Schema.String("Mon, Tue, Wed, Thu, Fri, Sat or Sun."), "Only on these weekdays. Default every day."), false),
                 ("weather", Schema.Enum("Only on rainy or dry days. Default any weather.", "rain", "dry"), false),
                 ("start", Schema.Enum("'offer' (default): shown with a key to start. 'self': starts by itself at 6am when the player leaves the farmer alone. Only when the player asked for 'by itself'.", "offer", "self"), false)),
-            AsyncHandler = async args =>
+            AsyncHandler = async (args, _) =>
             {
                 this.PrepareSchedule(args, out Task<JobResult>? job);
                 return (await job!).ToJson();
@@ -384,7 +384,7 @@ internal sealed class RoutineService
                 "In self-play, use routines with no buying, shipping or gifts when they fit the plan. Outside self-play, run a routine only when the player asks for it.",
             ReadOnly = false,
             InputSchema = Schema.Object(("name", Schema.String("The routine's name."), true)),
-            AsyncHandler = async args =>
+            AsyncHandler = async (args, _) =>
             {
                 string name = args.Str("name") ?? "";
                 Task<JobResult> job = this.runner.Start("run_routine", ctx => this.Run(ctx, name), args);

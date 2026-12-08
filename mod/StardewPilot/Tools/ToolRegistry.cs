@@ -27,7 +27,7 @@ internal sealed class ToolDef
     public Func<JObject, object?>? Handler { get; init; }
 
     /// <summary>For long actions: starts on the main thread and may await completion.</summary>
-    public Func<JObject, Task<object?>>? AsyncHandler { get; init; }
+    public Func<JObject, bool, Task<object?>>? AsyncHandler { get; init; }
 }
 
 /// <summary>An error the agent should see as a tool failure, with a message it can act on.</summary>
@@ -97,7 +97,7 @@ internal sealed class ToolRegistry
                 var operation = await MainThread.Run(() =>
                 {
                     CheckSave();
-                    return tool.AsyncHandler(args);
+                    return tool.AsyncHandler(args, parameters?["autonomous"] is JValue { Value: true });
                 }, deadline);
                 value = await operation;
             }

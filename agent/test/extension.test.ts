@@ -488,3 +488,62 @@ test("the self-play seed carries ordered campaign facts without a morning briefi
 	const briefingSeed = daySeedMessage({ selfPlay: { enabled: true }, campaigns, briefing: { facts: { campaigns } } });
 	assert.equal(briefingSeed.split(JSON.stringify(campaigns)).length, 2);
 });
+
+test("an unattended event question steers a busy turn and answer_event survives the failure limit", async () => {
+	const pi = fakePi();
+	const transport = new ReplayTransport();
+	const recording = (transport as any).recording;
+	for (const name of ["answer_event", "water_crops"])
+		recording["tools/list"].tools.push({ name, description: "", inputSchema: { type: "object" }, annotations: { readOnlyHint: false } });
+	recording["tools/call"].water_crops = { content: [{ type: "text", text: '{"result":"failed"}' }] };
+	recording["tools/call"].answer_event = { content: [{ type: "text", text: '{"answer":"Mushrooms"}' }] };
+	createStardewPilot(pi.api as any, async () => transport);
+	await pi.fire("session_start");
+	transport.emit(JSON.stringify({ jsonrpc: "2.0", method: "selfplay/changed", params: { enabled: true } }));
+	await pi.fire("agent_start");
+	for (let i = 0; i < MAX_FAILED_ACTIONS; i++) await pi.tools.get("water_crops").execute("failed", {});
+	assert.equal((await pi.fire("tool_call", { toolName: "water_crops" }))?.block, true);
+	transport.emit(JSON.stringify({ jsonrpc: "2.0", method: "event/question", params: {
+		id: "cave", speaker: "Demetrius", question: "What should I put in the cave?", answers: ["Bats", "Mushrooms"],
+	} }));
+	assert.equal(pi.userMessages.at(-1)?.options?.deliverAs, "steer");
+	assert.match(String(pi.userMessages.at(-1)?.text), /questionId "cave".*\nSpeaker: Demetrius\nWhat should I put in the cave\?\n1\. Bats\n2\. Mushrooms/);
+	await pi.fire("turn_end");
+	assert.equal(pi.aborts, 0, "the pending steer gets a turn despite the failure limit");
+	assert.equal(await pi.fire("tool_call", { toolName: "answer_event" }), undefined);
+	assert.equal((await pi.tools.get("answer_event").execute("answer", { questionId: "cave", answer: 2 })).isError, false);
+	assert.deepEqual(transport.sent.filter(message => message.method === "tools/call").at(-1)?.params.arguments, { questionId: "cave", answer: 2 });
+});
+
+test("a chat order stays player-directed after a later self-play turn starts", async () => {
+	const pi = fakePi();
+	const transport = new ReplayTransport();
+	const recording = (transport as any).recording;
+	recording["tools/list"].tools.push({ name: "buy_items", description: "", inputSchema: { type: "object" }, annotations: { readOnlyHint: false } });
+	recording["tools/call"].buy_items = { content: [{ type: "text", text: '{"result":"done"}' }] };
+	createStardewPilot(pi.api as any, async () => transport);
+	await pi.fire("session_start");
+	await pi.fire("before_agent_start", { messageType: "custom", message: { customType: "stardew-selfplay" } });
+	await pi.fire("agent_start");
+	const buy = pi.tools.get("buy_items");
+	const args = { item: "Kale Seeds", count: 20 };
+	await buy.execute("autonomous", args);
+	const campaignArgs = { ...args, purpose: "campaign" };
+	await buy.execute("campaign", campaignArgs);
+	transport.emit(JSON.stringify({ jsonrpc: "2.0", method: "chat/user_message", params: { text: "Buy 20 seeds for me" } }));
+	await buy.execute("player", args);
+	await pi.fire("agent_settled");
+	await pi.fire("before_agent_start", { messageType: "custom", message: { customType: "stardew-selfplay" } });
+	await pi.fire("agent_start");
+	await buy.execute("player-order-continued", args);
+	const calls = transport.sent.filter(message => message.method === "tools/call" && message.params.name === "buy_items");
+	assert.deepEqual(calls.map(call => call.params.autonomous), [true, true, undefined, undefined]);
+	assert.deepEqual(calls.map(call => call.params.arguments), [args, campaignArgs, args, args]);
+	await pi.fire("session_shutdown");
+});
+
+test("the self-play seed carries almanac warnings when the morning briefing is absent", () => {
+	const seed = { selfPlay: { enabled: true }, almanac: ["Today is the last day to plant Melon Seeds."] };
+	assert.match(daySeedMessage(seed), /Almanac:\nToday is the last day to plant Melon Seeds\./);
+	assert.doesNotMatch(daySeedMessage({ ...seed, selfPlay: { enabled: false } }), /Almanac/);
+});

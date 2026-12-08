@@ -499,6 +499,22 @@ internal static class FishKnowledge
         return list;
     }
 
+    public static string? LeavingThisSeason(Season season)
+    {
+        Season next = (Season)(((int)season + 1) % 4);
+        foreach (string id in DataLoader.Fish(Game1.content).Keys.OrderBy(id => id, StringComparer.Ordinal))
+        {
+            string qid = "(O)" + id;
+            if (CaughtBefore(qid) || FishRow.Get(id)?.IsTrap == true)
+                continue;
+            var sources = Sources(qid);
+            if (sources.Any(source => source.Reached && source.Seasons?.Contains(season) == true)
+                && sources.All(source => source.Seasons != null && !source.Seasons.Contains(next)))
+                return Display(qid);
+        }
+        return null;
+    }
+
     private static HashSet<Season>? ParseSeasons(string? text)
     {
         if (text == null)

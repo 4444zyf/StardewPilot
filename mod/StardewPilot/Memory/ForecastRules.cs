@@ -14,9 +14,9 @@ internal static class ForecastRules
 {
     public static readonly string[] JobNames =
     {
-        "walk_to", "water_crops", "harvest_crops", "plant_seeds", "collect_forage", "buy_items", "buy_backpack",
+        "walk_to", "water_crops", "harvest_crops", "plant_seeds", "collect_forage", "buy_items", "buy_backpack", "buy_mermaid_pendant",
         "craft_items", "donate_to_bundle", "ship_items", "store_in_chest", "put_things_away", "take_from_chest",
-        "talk_to", "give_gift", "fish", "explore_mines", "tend_animals", "tend_machines", "go_to_bed",
+        "talk_to", "give_gift", "fish", "explore_mines", "start_expedition", "tend_animals", "tend_machines", "go_to_bed",
         "use_tool", "clear_way", "interact", "run_routine", "build_plan",
     };
 

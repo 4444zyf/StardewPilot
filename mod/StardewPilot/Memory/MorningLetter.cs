@@ -11,6 +11,7 @@ using StardewValley.Menus;
 using static StardewPilot.Memory.DayRecordRules;
 
 using StardewPilot.Planner;
+using StardewPilot.Tools;
 
 namespace StardewPilot.Memory;
 
@@ -167,16 +168,20 @@ internal sealed class MorningLetter(IModHelper helper, MemoryStore memory, IMoni
         if (config.SelfPlay.MorningLetter && config.TodaysFinds && !received && !hasReceipt)
             this.finds = TodaysFinds.Capture(memory, monitor);
 
-        bool planNews = FarmPlanner.PlanNews(memory) != null;
+        bool planNews = FarmPlanner.PlanNews(memory) != null || TrustDay.NarrowedYesterday;
+        bool deathNews = record?.Value<int?>("deaths") > 0;
+        bool eventNews = record?["choices"] is JArray choices
+            && choices.OfType<JObject>().Any(choice => choice.Value<string>("kind") == "event-answer");
         bool forecastNews = config.Forecast && memory.ReadForecast(date)?.Score != null;
+        bool hasNews = campaignNews || planNews || forecastNews || deathNews || eventNews;
         if (!ShouldDeliverMorningLetter(config.SelfPlay.MorningLetter, jobs, received, hasReceipt,
-            campaignNews || planNews || forecastNews, this.finds?.HasRelevantCartOffer == true))
+            hasNews, this.finds?.HasRelevantCartOffer == true))
         {
             player.mailbox.Remove(key);
             return;
         }
 
-        this.findsOnly = jobs <= 0 && !campaignNews && !planNews && !forecastNews;
+        this.findsOnly = jobs <= 0 && !hasNews;
         // A copied letter can predate the current run's record for this same in-game day.
         LearnedRoutine? offer = jobs <= 0 && !campaignNews ? null : routines.FindLearnedOffer();
         if (!this.Write(date, record ?? new JObject(), player, config, offer))
@@ -203,8 +208,13 @@ internal sealed class MorningLetter(IModHelper helper, MemoryStore memory, IMoni
         {
             if (!config.TodaysFinds || this.finds == null)
                 return false;
-            string body = string.Join("\n", this.finds.Lines(forLetter: true).Select(Drawable));
-            return memory.WriteLetter(date, MailText(body, I18n.Get("finds.heading")));
+            var findsLines = this.finds.Lines(forLetter: true).Select(Drawable).ToList();
+            if (Almanac.LetterWarning(config) is { } warning && ForecastRules.FitsLetter(warning.Line, findsLines))
+            {
+                findsLines.Add(warning.Line);
+                Almanac.MarkLetter(warning);
+            }
+            return memory.WriteLetter(date, MailText(string.Join("\n", findsLines), I18n.Get("finds.heading")));
         }
 
         string? note = record.Value<string>("letter");
@@ -223,10 +233,10 @@ internal sealed class MorningLetter(IModHelper helper, MemoryStore memory, IMoni
         if (FarmPlanner.SummaryLine(memory) is { } plan)
             campaignLines.Add(Drawable(plan));
         string? forecast = ForecastRules.MorningLine(config.Forecast, () => memory.ReadForecast(date), () => memory.ForecastRecord());
-        return memory.WriteLetter(date, Build(record, player.Name, suggestedPrice, note, campaignLines, offer, config.TodaysFinds ? this.finds : null, forecast));
+        return memory.WriteLetter(date, Build(record, player.Name, suggestedPrice, note, campaignLines, offer, config.TodaysFinds ? this.finds : null, forecast, Almanac.LetterWarning(config)));
     }
 
-    private static string Build(JObject record, string farmer, int? suggestedPrice, string? note, List<string> campaignLines, LearnedRoutine? offer, TodaysFinds? finds, string? forecast)
+    private static string Build(JObject record, string farmer, int? suggestedPrice, string? note, List<string> campaignLines, LearnedRoutine? offer, TodaysFinds? finds, string? forecast, AlmanacWarning? almanac)
     {
         var lines = new List<string> { Readable(farmer) is { } name ? I18n.Get("letter.greeting", new { farmer = name }) : I18n.Get("letter.greeting-short"), "" };
         List<JObject> all = record["choices"]?.OfType<JObject>().ToList() ?? new();
@@ -254,6 +264,9 @@ internal sealed class MorningLetter(IModHelper helper, MemoryStore memory, IMoni
         }
         lines.AddRange(day);
         lines.AddRange(campaignLines.Select(Readable).OfType<string>());
+
+        if (TrustDay.NarrowedYesterday)
+            lines.Add(I18n.Get("trust.narrowed"));
 
         if (suggestedPrice is { } price)
             lines.Add(I18n.Get("backpack.player-suggestion", new { price }));
@@ -284,8 +297,14 @@ internal sealed class MorningLetter(IModHelper helper, MemoryStore memory, IMoni
             lines.Add("");
             lines.AddRange(finds.Lines(forLetter: true).Select(Drawable));
         }
-        if (forecast != null && ForecastRules.FitsLetter(forecast, lines))
-            lines.Insert(beforeSignature, forecast);
+        bool forecastFits = forecast != null && ForecastRules.FitsLetter(forecast, lines);
+        if (forecastFits)
+            lines.Insert(beforeSignature++, forecast!);
+        if ((forecast == null || forecastFits) && almanac is { } warning && ForecastRules.FitsLetter(warning.Line, lines))
+        {
+            lines.Insert(beforeSignature, warning.Line);
+            Almanac.MarkLetter(warning);
+        }
         return DayRecordRules.MailText(string.Join("\n", lines), I18n.Get("letter.title"));
     }
 
@@ -309,8 +328,19 @@ internal sealed class MorningLetter(IModHelper helper, MemoryStore memory, IMoni
                 return skill != null && profession != null
                     ? I18n.Get("letter.profession", new { skill, level, profession }) : I18n.Get("letter.profession-unnamed", new { level });
             case "event-answer":
-                return Readable(choice.Value<string>("answer")) is { } answer
-                    ? I18n.Get("letter.event-answer", new { answer = ShortenForMail(answer, 80) }) : I18n.Get("letter.event-answer-unnamed");
+                if (Readable(choice.Value<string>("answer")) is not { } answer)
+                    return I18n.Get("letter.event-answer-unnamed");
+                answer = ShortenForMail(answer, 80);
+                string? chosenBy = choice.Value<string>("chosenBy");
+                string? speaker = Readable(choice.Value<string>("speaker")), prompt = Readable(choice.Value<string>("question"));
+                if (chosenBy is "copilot" or "fallback" && speaker != null && prompt != null)
+                    return I18n.Get(chosenBy == "fallback" ? "letter.event-fallback-speaker" : "letter.event-copilot-speaker",
+                        new { speaker, question = ShortenForMail(prompt, 100), answer });
+                if (chosenBy != "copilot")
+                    return I18n.Get(chosenBy == "fallback" ? "letter.event-fallback" : "letter.event-answer", new { answer });
+                return I18n.Get("letter.event-copilot", new { answer });
+            case "death":
+                return choice["loss"]?.ToObject<DeathLoss>() is { } loss ? Drawable(loss.Line()) : null;
             case "question-closed":
                 return Readable(choice.Value<string>("question")) is { } question
                     ? I18n.Get("letter.question-closed", new { question = ShortenForMail(question, 80) }) : I18n.Get("letter.question-closed-unnamed");

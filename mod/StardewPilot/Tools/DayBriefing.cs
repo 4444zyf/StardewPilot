@@ -8,7 +8,6 @@ using StardewPilot.Guide;
 using StardewPilot.Memory;
 using StardewPilot.Planner;
 using StardewValley;
-using StardewValley.GameData.Crops;
 using StardewValley.Locations;
 using StardewValley.TerrainFeatures;
 
@@ -28,7 +27,7 @@ internal static class DayBriefing
         Name = "get_day_briefing",
         Description =
             "Today's briefing facts: weather today and tomorrow, luck (the TV fortune teller's levels), birthdays with the best gift the player owns, a festival, " +
-            "crops ready, crops that die tomorrow, machines with output ready, today's reachable forage and Traveling Cart stock, quests ending soon, a finished tool upgrade, " +
+            "crops ready, seasonal almanac warnings, machines with output ready, today's reachable forage and Traveling Cart stock, quests ending soon, a finished tool upgrade, " +
             "bundle items about to go out of season, what the player usually does on a day like today (a habit), and yesterday's record. Only parts with something to report are included.",
         Handler = _ => Build(memory, config(), apprentice, monitor, morning: false, selfPlay: false).facts,
     };
@@ -85,20 +84,8 @@ internal static class DayBriefing
         if (birthdays.Count > 0)
             facts["birthdays"] = birthdays;
 
-        // Crops ready, crops that die tomorrow (last day of a season they do not continue into), machines ready.
-        int ready = 0, dying = 0;
-        foreach (GameLocation loc in new[] { farm, Game1.getLocationFromName("Greenhouse") }.Where(l => l != null))
-        {
-            foreach (TerrainFeature t in loc!.terrainFeatures.Values)
-            {
-                if (t is not HoeDirt { crop: { } crop } dirt || crop.dead.Value)
-                    continue;
-                if (dirt.readyForHarvest())
-                    ready++;
-                if (Game1.dayOfMonth == 28 && loc.IsOutdoors && crop.GetData() is CropData data && !data.Seasons.Contains(Next(Game1.season)))
-                    dying++;
-            }
-        }
+        int ready = new[] { farm, Game1.getLocationFromName("Greenhouse") }.Where(loc => loc != null)
+            .Sum(loc => loc!.terrainFeatures.Values.Count(feature => feature is HoeDirt dirt && dirt.readyForHarvest()));
         int machines = 0;
         Utility.ForEachLocation(loc =>
         {
@@ -108,7 +95,6 @@ internal static class DayBriefing
             return true;
         });
         if (ready > 0) { facts["cropsReady"] = ready; lines.Add(I18n.Get("briefing.crops-ready", new { count = ready })); }
-        if (dying > 0) { facts["cropsDyingTomorrow"] = dying; lines.Add(I18n.Get("briefing.crops-dying", new { count = dying })); }
         if (machines > 0) { facts["machinesReady"] = machines; lines.Add(I18n.Get("briefing.machines-ready", new { count = machines })); }
 
         if (cfg.TodaysFinds)
@@ -175,6 +161,12 @@ internal static class DayBriefing
             lines.Add(upgrade);
         }
 
+        if (Almanac.Lines(cfg) is { Length: > 0 } warnings)
+        {
+            facts["almanac"] = warnings;
+            lines.AddRange(warnings);
+        }
+
         apprentice.AddToBriefing(facts, lines, morning, selfPlay);
 
         // The routines scheduled for today (none in self-play, where schedules do nothing). The least important line.
@@ -191,9 +183,13 @@ internal static class DayBriefing
             }));
         }
 
-        facts["how"] = "Weather, birthdays, festival, quests, cart stock: raw or asked of the game. Luck: the TV's thresholds applied by the mod. Crops ready and dying, gift ideas, last chances: computed.";
+        facts["how"] = "Weather, birthdays, festival, quests, cart stock: raw or asked of the game. Luck: the TV's thresholds applied by the mod. Crops ready and seasonal warnings, gift ideas, last chances: computed.";
         if (campaigns.FirstOrDefault() is { } lead)
+        {
             lines.Add(lead.Summary);
+            if (lead.Target.Kind == "marriage" && lead.NextSteps.FirstOrDefault() is { } next)
+                lines.Add(next);
+        }
         if (FarmPlanner.SummaryLine(memory) is { } plan)
         {
             facts["farmPlan"] = plan;

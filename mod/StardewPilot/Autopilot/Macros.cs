@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Xna.Framework;
+using Newtonsoft.Json.Linq;
 using StardewModdingAPI;
 using StardewPilot.Apprentice.Model;
 using StardewPilot.Guide;
@@ -31,20 +32,23 @@ internal sealed partial class Macros
     private readonly Func<ModConfig> config;
     private readonly IModHelper helper;
 
-    private readonly Func<bool> unattendedSelfPlay;
+    private readonly Func<bool> selfPlay;
 
-    public Macros(Func<ModConfig> config, IModHelper helper, Func<bool>? unattendedSelfPlay = null, MemoryStore? memory = null)
+    public Macros(Func<ModConfig> config, IModHelper helper, Func<bool>? selfPlay = null, MemoryStore? memory = null)
     {
         this.config = config;
         this.campaignMemory = memory;
         this.helper = helper;
-        this.unattendedSelfPlay = unattendedSelfPlay ?? (() => false);
+        this.selfPlay = selfPlay ?? (() => false);
     }
 
     private ModConfig Cfg => this.config();
 
     public ModConfig Config => this.config();
-    private bool UnattendedSelfPlay => this.Cfg.IsUnattended && this.unattendedSelfPlay();
+    private bool UnattendedSelfPlay => this.Cfg.IsUnattended && this.selfPlay();
+
+    public IEnumerable StartExpedition(JobContext ctx, int target, int health, int time, JArray food) =>
+        Mining.StartExpedition(ctx, this.Cfg, this.helper, target, health, time, food);
 
     // ---------------------------------------------------------------- walking
 
@@ -730,17 +734,11 @@ internal sealed partial class Macros
         int slots = Game1.player.MaxItems + 12;
         HolidayChecks.Spend(this.Cfg, HolidaySpendSite.Backpack, price);
         bool standing = Confirm.CanSpendWithoutAsking(this.Cfg, price, ctx.AlwaysAsk);
-        if (!standing)
-        {
-            if (this.UnattendedSelfPlay && !ctx.AlwaysAsk && this.Cfg.InvitedFarmhandPermissions == null)
-                throw JobContext.Fail(I18n.Get("fail.backpack-spend-permission"));
-            bool yes = false;
-            foreach (object? step in Confirm.Ask(ctx, this.Cfg, this.helper, Permission.Spend,
-                I18n.Get("ask.buy-backpack", new { slots, price }), answer => yes = answer))
-                yield return step;
-            if (!yes)
-                throw JobContext.Fail(I18n.Get("fail.said-no-buy"));
-        }
+        if (!standing && this.UnattendedSelfPlay && !ctx.AlwaysAsk && this.Cfg.InvitedFarmhandPermissions == null)
+            throw JobContext.Fail(I18n.Get("fail.backpack-spend-permission"));
+        foreach (object? tick in this.ConfirmSpend(ctx, price,
+            I18n.Get("ask.buy-backpack", new { slots, price }), I18n.Get("fail.said-no-buy")))
+            yield return tick;
 
         foreach (object? step in Navigation.WalkTo(ctx, "SeedShop", null))
             yield return step;
@@ -810,20 +808,42 @@ internal sealed partial class Macros
                     yield return new Point(x, y);
     }
 
-    private IEnumerable ConfirmSpend(JobContext ctx, int total, string question, string denied, Action? onPlayerApproval = null)
+    private IEnumerable ConfirmSpend(JobContext ctx, int total, string question, string denied, Action? onPlayerApproval = null,
+        PurchasePurpose purpose = PurchasePurpose.General)
     {
         HolidayChecks.Spend(this.Cfg, HolidaySpendSite.Confirm, total);
         if (Confirm.CanSpendWithoutAsking(this.Cfg, total, ctx.AlwaysAsk))
             yield break;
         bool yes = false;
-        foreach (object? tick in Confirm.AskPlayer(ctx, this.Cfg, this.helper, Permission.Spend, question, answer => yes = answer))
+        var decision = new SpendDecision(Campaigns.Today, total, ctx.Name, this.selfPlay(), ctx.Autonomous, SpendAnswer.NoAnswer, purpose);
+        MemoryStore? memory = this.campaignMemory;
+        var history = memory?.ReadSpendAnswers() ?? Array.Empty<SpendDecision>();
+        int? offer = decision.Counted && !this.Cfg.IsUnattended && !ctx.AlwaysAsk
+            ? TrustRules.Offer(history, Math.Max(this.Cfg.Autopilot.ConfirmSpendAbove, this.Cfg.EarnedSpendLimit)) : null;
+        void Record(SpendAnswer answer)
+        {
+            if (memory == null)
+                return;
+            var recorded = decision with { Answer = answer };
+            var updated = TrustRules.Append(history, recorded);
+            bool saved = memory.WriteSpendAnswers(updated);
+            if (saved && answer == SpendAnswer.EarnedLimit && offer is { } limit && memory.WriteTrustLimit(limit))
+                this.Cfg.EarnedSpendLimit = limit;
+            if (this.Cfg.EarnedSpendLimit > 0 && TrustRules.ShouldNarrow(updated, recorded))
+            {
+                memory.WriteTrustLimit(this.Cfg.EarnedSpendLimit = 0);
+                TrustDay.MarkNarrowed();
+            }
+        }
+        foreach (object? tick in Confirm.AskPlayer(ctx, this.Cfg, this.helper, Permission.Spend, question, answer => yes = answer,
+            earnedOffer: offer, recordSpend: Record))
             yield return tick;
         if (!yes)
             throw JobContext.Fail(denied);
         onPlayerApproval?.Invoke();
     }
 
-    public IEnumerable Buy(JobContext ctx, string itemQuery, int count, string? shopId)
+    public IEnumerable Buy(JobContext ctx, string itemQuery, int count, string? shopId, PurchasePurpose purpose)
     {
         string qid = StateTools.FindItemId(itemQuery) ?? throw JobContext.Fail(I18n.Get("fail.no-item", new { name = itemQuery }));
         string name = ItemRegistry.GetDataOrErrorItem(qid).DisplayName;
@@ -838,9 +858,16 @@ internal sealed partial class Macros
         bool couldSpendWithoutAsking = Confirm.CanSpendWithoutAsking(this.Cfg, total, ctx.AlwaysAsk);
         if (Game1.player.Money < total)
             throw JobContext.Fail(I18n.Get("fail.too-dear", new { count, item = name, total, money = Game1.player.Money }));
-        foreach (object? tick in this.ConfirmSpend(ctx, total, I18n.Get("ask.buy", new { count, item = name, total }),
-                     I18n.Get("fail.said-no-buy")))
-            yield return tick;
+        bool CanUseEarnedLimit(int cost) => TrustRules.CanUseLimit(this.Cfg.EarnedSpendLimit,
+            this.Cfg.Autopilot.ConfirmSpendAbove, TrustDay.Total, cost, ctx.Autonomous, purpose, this.Cfg.IsUnattended,
+            HolidayChecks.Active(this.Cfg) != null, this.Cfg.InvitedFarmhandPermissions != null, ctx.AlwaysAsk);
+        bool earned = !couldSpendWithoutAsking && CanUseEarnedLimit(total);
+        if (!earned)
+        {
+            foreach (object? tick in this.ConfirmSpend(ctx, total, I18n.Get("ask.buy", new { count, item = name, total }),
+                         I18n.Get("fail.said-no-buy"), purpose: purpose))
+                yield return tick;
+        }
 
         string shopMap = ShopLocations[found.shop];
         if (found.shop == "Traveler" && TravelingCart() == null)
@@ -905,7 +932,13 @@ internal sealed partial class Macros
             int moneyBefore = Game1.player.Money;
             int received = 0;
             Confirm.RequireFarmhandPermission(this.Cfg, Permission.Spend);
-            HolidayChecks.Spend(this.Cfg, HolidaySpendSite.Buy, (long)stock.Price * batch);
+            int batchCost = stock.Price * batch;
+            HolidayChecks.Spend(this.Cfg, HolidaySpendSite.Buy, batchCost);
+            if (earned && !Confirm.CanSpendWithoutAsking(this.Cfg, batchCost, ctx.AlwaysAsk) && !CanUseEarnedLimit(batchCost))
+            {
+                ctx.Problems.Add(I18n.Get("fail.would-ask", new { question = I18n.Get("ask.buy", new { item = name, count = batch, total = batchCost }) }));
+                break;
+            }
             tryPurchase.Invoke<bool>(salable, null, batch, 0, 0);
             if (shopMenu.heldItem is Item held)
             {
@@ -917,6 +950,8 @@ internal sealed partial class Macros
             }
             int paid = moneyBefore - Game1.player.Money;
             HolidayChecks.Active(this.Cfg)?.Paid(name, paid);
+            if (earned)
+                TrustDay.Paid(paid);
             if (received == 0 && paid <= 0)
             {
                 ctx.Problems.Add($"The shop refused the purchase after {bought} {name}.");
@@ -1405,7 +1440,7 @@ internal sealed partial class Macros
         // The villager may have stepped since we arrived: face them and use the game's own NPC interaction,
         // which is what the action button calls when it hits a villager.
         Actions.Face(who.TilePoint);
-        if (!who.checkAction(Game1.player, Game1.currentLocation))
+        if (!Actions.WithoutRelationshipItem(() => who.checkAction(Game1.player, Game1.currentLocation)))
             Actions.Interact(who.TilePoint);
         foreach (object? s in Actions.Settle(ctx))
             yield return s;
@@ -1419,31 +1454,46 @@ internal sealed partial class Macros
 
     public IEnumerable Gift(JobContext ctx, string npcName, string itemQuery)
     {
-        HolidayChecks.Require(this.Cfg, Permission.Gift);
         NPC who = FindNpc(npcName);
         string qid = StateTools.FindItemId(itemQuery) ?? throw JobContext.Fail(I18n.Get("fail.no-item", new { name = itemQuery }));
         Item item = Game1.player.Items.FirstOrDefault(i => StateTools.SameItem(i, qid, itemQuery)) ?? throw JobContext.Fail(I18n.Get("fail.not-in-backpack", new { item = ItemRegistry.GetDataOrErrorItem(qid).DisplayName }));
+        Permission permission = PermissionRules.ForGift(item.QualifiedItemId,
+            item.HasContextTag(ItemContextTagManager.SanitizeContextTag("propose_roommate_" + who.Name)));
+        Confirm.RequireFarmhandPermission(this.Cfg, permission);
         if (HolidayChecks.Active(this.Cfg) is { } holiday)
         {
             item = Game1.player.Items.FirstOrDefault(i => StateTools.SameItem(i, qid, itemQuery) && HolidayChecks.Available(holiday, i) > 0) ?? item;
             HolidayChecks.Removal(this.Cfg, HolidayItemSite.Gift, item, 1);
         }
         bool yes = false;
-        foreach (object? s in Confirm.Ask(ctx, this.Cfg, this.helper, Permission.Gift, I18n.Get("ask.gift", new { item = item.DisplayName, npc = who.displayName }), a => yes = a))
+        foreach (object? s in Confirm.Ask(ctx, this.Cfg, this.helper, permission, I18n.Get("ask.gift", new { item = item.DisplayName, npc = who.displayName }), a => yes = a))
             yield return s;
         if (!yes)
             throw JobContext.Fail(I18n.Get("fail.said-no-gift"));
         foreach (object? s in this.ApproachNpc(ctx, who))
             yield return s;
-        Confirm.RequireFarmhandPermission(this.Cfg, Permission.Gift);
+        Confirm.RequireFarmhandPermission(this.Cfg, permission);
         HolidayChecks.Removal(this.Cfg, HolidayItemSite.Gift, item, 1);
         int giftsBefore = Game1.player.friendshipData.TryGetValue(who.Name, out Friendship f0) ? f0.GiftsToday : 0;
-        Actions.Select(i => i == item);
+        var statusBefore = f0?.Status ?? FriendshipStatus.Friendly;
+        if (!Actions.Select(i => i == item))
+            throw JobContext.Fail(I18n.Get("fail.not-in-backpack", new { item = item.DisplayName }));
+        Game1.player.UpdateItemStow();
         ctx.ExpectingMenu = true;
         // The villager may have stepped since we arrived: face them and use the game's own NPC interaction,
         // which is what the action button calls when it hits a villager.
         Actions.Face(who.TilePoint);
-        if (!who.checkAction(Game1.player, Game1.currentLocation))
+        // The game ignores a villager while the farmer cannot move (just after a question box or a walk). A bouquet or
+        // pendant has no button-press fallback, because that path puts the item away, so wait until the farmer is free.
+        for (int i = 0; i < 120 && !Game1.player.CanMove; i++)
+        {
+            ctx.Touch();
+            yield return null;
+        }
+        bool handed = who.checkAction(Game1.player, Game1.currentLocation);
+        if (permission == Permission.RelationshipGift)
+            ctx.Log($"relationship gift to {who.Name}: checkAction={handed} canMove={Game1.player.CanMove} held={Game1.player.ActiveObject?.QualifiedItemId}");
+        if (!handed && permission == Permission.Gift)
             Actions.Interact(who.TilePoint);
         foreach (object? s in Actions.Settle(ctx))
             yield return s;
@@ -1452,7 +1502,10 @@ internal sealed partial class Macros
             yield return s;
         ctx.ExpectingMenu = false;
         int giftsAfter = Game1.player.friendshipData.TryGetValue(who.Name, out Friendship f1) ? f1.GiftsToday : 0;
-        if (giftsAfter <= giftsBefore)
+        bool accepted = permission == Permission.RelationshipGift
+            ? f1 != null && f1.Status != statusBefore
+            : giftsAfter > giftsBefore;
+        if (!accepted)
             throw JobContext.Fail(I18n.Get("fail.gift-refused", new { npc = who.displayName, said = string.Join(" ", lines) }));
         ctx.Report["reaction"] = lines;
     }

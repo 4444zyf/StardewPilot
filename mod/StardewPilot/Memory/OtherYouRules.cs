@@ -33,6 +33,7 @@ internal static class OtherYouRules
         ["give_gift"] = "otheryou.job.gift",
         ["fish"] = "otheryou.job.fish",
         ["explore_mines"] = "otheryou.job.mining",
+        ["start_expedition"] = "otheryou.job.mining",
         ["tend_animals"] = "otheryou.job.animals",
         ["tend_machines"] = "otheryou.job.machines",
         ["go_to_bed"] = "otheryou.job.bed",

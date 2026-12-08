@@ -57,7 +57,6 @@ internal sealed class SelfPlay
     public int JobsToday { get; private set; }
     public int GatheringJobs { get; private set; }
     public int FullBackpackStops { get; private set; }
-    public bool Collapsed { get; set; }
     public bool WentToBedAfterRefusals { get; set; }
     public string? Letter { get; set; }
 
@@ -105,7 +104,6 @@ internal sealed class SelfPlay
         this.JobsToday = 0;
         this.GatheringJobs = 0;
         this.FullBackpackStops = 0;
-        this.Collapsed = false;
         this.WentToBedAfterRefusals = false;
         this.Letter = null;
         this.Purchases.Clear();

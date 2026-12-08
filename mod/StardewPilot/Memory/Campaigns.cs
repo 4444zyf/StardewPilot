@@ -14,7 +14,7 @@ internal sealed record CampaignView(int Position, bool Leads, CampaignTarget Tar
     int Current, int Required, double Progress, string Summary, CampaignPace? Pace,
     string[] NextSteps, string[] ClosesSoon, object? Facts, bool? DonationAllowed);
 
-internal static class Campaigns
+internal static partial class Campaigns
 {
     public static int Today => DayRecordRules.DayNumber(Game1.year, Game1.seasonIndex, Game1.dayOfMonth);
 
@@ -41,6 +41,12 @@ internal static class Campaigns
                     subject = CommunityCenter.getAreaNameFromNumber(area);
                 else
                     throw JobContext.Fail(I18n.Get("campaign.invalid-room"));
+                break;
+            case "marriage":
+                NPC? partner = GiftIdeas.FindVillager(subject);
+                if (partner == null || !ReadMarriage(partner).Available)
+                    throw JobContext.Fail(I18n.Get("marriage.unavailable", new { npc = partner?.displayName ?? subject }));
+                subject = partner.Name;
                 break;
             case "friendship":
                 NPC? npc = GiftIdeas.FindVillager(subject);
@@ -82,6 +88,7 @@ internal static class Campaigns
         "bundles" => target.Subject == "all" ? I18n.Get("campaign.all-rooms")
             : CommunityCenter.getAreaDisplayNameFromNumber(CommunityCenter.getAreaNumberFromName(target.Subject)),
         "friendship" => I18n.Get("campaign.friendship", new { npc = Game1.getCharacterFromName(target.Subject)?.displayName ?? target.Subject, hearts = target.Amount }),
+        "marriage" => I18n.Get("marriage.title", new { npc = Game1.getCharacterFromName(target.Subject)?.displayName ?? target.Subject }),
         "skill" => I18n.Get("campaign.skill", new { skill = Farmer.getSkillDisplayNameFromIndex(SkillIndex(target)), level = target.Amount }),
         "mines" => I18n.Get("campaign.mines", new { floor = target.Amount }),
         _ => I18n.Get("campaign.money", new { gold = target.Amount }),
@@ -102,6 +109,7 @@ internal static class Campaigns
             "bundles" => (bundles!.Count(b => Covers(target, b.Room) && b.Complete), bundles!.Count(b => Covers(target, b.Room))),
             "friendship" => (Game1.player.friendshipData.TryGetValue(target.Subject, out Friendship? f) ? f.Points : 0,
                 target.Amount * CampaignRules.PointsPerHeart),
+            "marriage" => ((int)MarriageRules.Stage(ReadMarriage(Game1.getCharacterFromName(target.Subject))), (int)MarriageStage.Married),
             "skill" => (Game1.player.GetUnmodifiedSkillLevel(SkillIndex(target)), target.Amount),
             "mines" => (Game1.player.deepestMineLevel, target.Amount),
             _ => (Game1.player.Money, target.Amount),
@@ -160,7 +168,7 @@ internal static class Campaigns
             if (advanced && target.Kind == "bundles")
                 notices.AddRange(done!.Where(b => entry.CompletedBundles?.Contains(b.Index) != true)
                     .Select(b => new CampaignMilestone(target, value, false, b.Name, b.Index)));
-            else if (advanced && !complete && target.Kind is "friendship" or "skill")
+            else if (advanced && !complete && target.Kind is "friendship" or "skill" or "marriage")
                 notices.Add(new(target, value, false));
 
             if (complete)
@@ -169,7 +177,7 @@ internal static class Campaigns
                 state.Active.Remove(entry);
                 changed = true;
             }
-            else if (advanced && target.Kind is "bundles" or "friendship" or "skill")
+            else if (advanced && target.Kind is "bundles" or "friendship" or "skill" or "marriage")
             {
                 state.Active[state.Active.IndexOf(entry)] = entry with
                 {
@@ -201,7 +209,8 @@ internal static class Campaigns
 
     public static string MilestoneText(CampaignMilestone notice) =>
         I18n.Get(notice.Completed ? "campaign.completed" : notice.Bundle != null ? "campaign.bundle-completed"
-            : notice.Target.Kind == "friendship" ? "campaign.heart-reached" : "campaign.level-reached",
+            : notice.Target.Kind == "friendship" ? "campaign.heart-reached"
+            : notice.Target.Kind == "marriage" ? "marriage.advanced" : "campaign.level-reached",
             new { title = Title(notice.Target), value = notice.Value, bundle = notice.Bundle,
                 npc = Game1.getCharacterFromName(notice.Target.Subject)?.displayName ?? notice.Target.Subject });
 
@@ -209,6 +218,11 @@ internal static class Campaigns
     {
         if (state.Active.FirstOrDefault() is not { } lead)
             return null;
+        if (lead.Target.Kind == "marriage")
+        {
+            NPC? partner = Game1.getCharacterFromName(lead.Target.Subject);
+            return MarriageSummary(lead.Target, partner, ReadMarriage(partner));
+        }
         var (current, required) = Measure(lead.Target, lead.Target.Kind == "bundles" ? BundleHelper.Status() : null);
         return Summary(lead.Target, current, required);
     }
@@ -268,6 +282,18 @@ internal static class Campaigns
                     {
                         scan ??= ItemFinder.Scan();
                         facts = FriendshipFacts(npc, scan, steps, closing, config.TellMeEverything);
+                    }
+                    break;
+                case "marriage":
+                    if (Game1.getCharacterFromName(target.Subject) is NPC partner)
+                    {
+                        scan ??= ItemFinder.Scan();
+                        MarriageState marriage = ReadMarriage(partner, scan);
+                        current = (int)MarriageRules.Stage(marriage);
+                        summary = MarriageSummary(target, partner, marriage);
+                        facts = MarriageFacts(target, partner, marriage, scan, steps, closing, config.TellMeEverything);
+                        if (pace != null)
+                            pace = CampaignRules.Pace(current, required, Today, target.Deadline!.Value);
                     }
                     break;
                 case "money":

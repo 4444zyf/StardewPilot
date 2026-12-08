@@ -22,7 +22,7 @@ internal static class BedtimeRules
     }
 
     public static bool ShouldInterrupt(BedtimeReason reason, string job) =>
-        reason == BedtimeReason.Late || job is "fish" or "explore_mines";
+        reason == BedtimeReason.Late || job is "fish" or "explore_mines" or "start_expedition";
 
     /// <summary>
     /// Self-play may skip an event that keeps the farmer from bed: unattended, after midnight, or in co-op once everyone else

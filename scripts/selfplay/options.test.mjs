@@ -484,3 +484,19 @@ test("what-if discard reports its paths, removes unfinished repeats and preserve
   assert.ok(existsSync(finished));
   assert.deepEqual(readJson(handoff), answer);
 });
+
+test("self-play reports game deaths separately from passing out and tracks legacy days", () => {
+  const dates = ["Y1-fall-01", "Y1-fall-02", "Y1-fall-03", "Y1-fall-04"];
+  const mornings = dates.map(date => ({ date, tools: {}, buildings: [] }));
+  const facts = new Map([[dates[0], { deaths: 2, passedOut: false }]]);
+  const records = new Map([[dates[1], { deaths: 0, collapsed: true }], [dates[2], { collapsed: false }]]);
+  const result = resultFor({ meta: { player: "pi", daysRequested: 3 }, mornings, facts, records, ended: { reason: "day-limit" } });
+  assert.equal(result.deaths, 2);
+  assert.equal(result.deathUnknownDays, 1);
+  assert.equal(result.collapses, 1);
+  assert.deepEqual(result.days.map(day => day.deaths), [2, 0, null]);
+
+  const table = leagueTable([{ index: 0, label: "mine run", run: "one", path: "run", result }], 1);
+  assert.match(table, /\| Collapses \| Deaths \|/);
+  assert.match(table, /\| 1 \| 2 \(\+ 1 unknown\) \|/);
+});

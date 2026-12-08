@@ -19,12 +19,12 @@ internal static class CampaignTools
             Name = "set_campaign",
             Description = I18n.Get("tool.set-campaign"),
             InputSchema = Schema.Object(
-                ("kind", Schema.Enum("Campaign kind.", "bundles", "friendship", "money", "skill", "mines"), true),
+                ("kind", Schema.Enum("Campaign kind.", "bundles", "friendship", "money", "skill", "mines", "marriage"), true),
                 ("subject", Schema.String("Community Center room or all, villager name, or skill name."), false),
                 ("amount", Schema.Integer("Target hearts, gold, skill level, or Mines floor."), false),
-                ("by", Schema.String("Deadline as Y1-fall-28. Required for money, optional for friendship."), false)),
+                ("by", Schema.String("Deadline as Y1-fall-28. Required for money, optional for friendship and marriage."), false)),
             ReadOnly = false,
-            AsyncHandler = async args => (await runner.Start("set_campaign", ctx => Set(ctx, args), args)).ToJson(),
+            AsyncHandler = async (args, _) => (await runner.Start("set_campaign", ctx => Set(ctx, args), args)).ToJson(),
         });
 
         registry.Add(new ToolDef
@@ -61,6 +61,21 @@ internal static class CampaignTools
                 throw JobContext.Fail(I18n.Get("campaign.full"));
             CampaignEntry? existing = index >= 0 ? state.Active[index] : null;
             bool? playerAnswer = null;
+            if (target.Kind == "marriage" && existing?.Target != target)
+            {
+                bool approved = false;
+                foreach (object? tick in Confirm.AskPlayer(ctx, config(), helper, Permission.MarriageCampaign,
+                    I18n.Get("marriage.ask-campaign", new { title = Campaigns.Title(target) }), yes => approved = yes))
+                    yield return tick;
+                if (!approved)
+                    throw JobContext.Fail(I18n.Get("marriage.declined"));
+                target = Campaigns.Parse(args);
+                state = memory.ReadCampaigns();
+                index = state.Active.FindIndex(entry => entry.Target.Kind == target.Kind && entry.Target.Subject == target.Subject);
+                existing = index >= 0 ? state.Active[index] : null;
+                if (index < 0 && state.Active.Count >= CampaignRules.Maximum)
+                    throw JobContext.Fail(I18n.Get("campaign.full"));
+            }
             if (target.Kind == "bundles" && (existing == null || existing.Id == Guid.Empty))
             {
                 ModConfig cfg = config();

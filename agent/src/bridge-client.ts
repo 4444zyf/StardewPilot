@@ -175,9 +175,9 @@ export class BridgeClient {
 	}
 
 	/** Call a bridge tool. Actions (autopilot jobs) can run for many minutes, so they get a long timeout. */
-	callTool(name: string, args: Record<string, unknown>, timeoutMs = this.requestTimeoutMs, date?: string): Promise<ToolCallResult> {
+	callTool(name: string, args: Record<string, unknown>, timeoutMs = this.requestTimeoutMs, date?: string, autonomous?: boolean): Promise<ToolCallResult> {
 		return this.request<ToolCallResult>("tools/call", {
-			name, arguments: args, date, deadlineUnixMs: Date.now() + timeoutMs,
+			name, arguments: args, date, autonomous, deadlineUnixMs: Date.now() + timeoutMs,
 		}, timeoutMs);
 	}
 

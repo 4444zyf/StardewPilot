@@ -818,7 +818,7 @@ internal static class Navigation
                 yield return step;
             Game1.player.faceDirection(stand.Y > exit.Tile.Y ? Game1.up : stand.X < exit.Tile.X ? Game1.right : Game1.left);
             ctx.ExpectingMenu = true;
-            Game1.tryToCheckAt(new Vector2(exit.Tile.X, exit.Tile.Y), Game1.player);
+            Actions.WithoutRelationshipItem(() => Game1.tryToCheckAt(new Vector2(exit.Tile.X, exit.Tile.Y), Game1.player));
             yield return new WaitTicks(2);
             if (Game1.activeClickableMenu is DialogueBox box)
             {

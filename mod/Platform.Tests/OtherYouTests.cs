@@ -21,11 +21,11 @@ internal static class OtherYouTests
             Check(!new ControlMinutes(0, 0, 0, 0, 0).IsPlayerDay(), "no controlled minutes does not qualify");
         });
 
-        yield return ("daily facts JSON preserves the hand-off fields and adds commit and mine data", () =>
+        yield return ("daily facts JSON preserves the hand-off fields and adds commit, mine, and death data", () =>
         {
             var facts = Facts() with
             {
-                Committed = true, MineDepths = new(40, 12, true), DeepestMine = 40, HoldingsStart = 100L, HoldingsAtBed = 350L,
+                Committed = true, Deaths = 2, PassedOut = false, MineDepths = new(40, 12, true), DeepestMine = 40, HoldingsStart = 100L, HoldingsAtBed = 350L,
                 Friendship = new Dictionary<string, FriendshipChange> { ["Abigail"] = new(0, 25) },
                 FarmPurchases = 2000, FarmPurchaseDetails = new(2000, 0, 0, 0),
             };
@@ -36,11 +36,12 @@ internal static class OtherYouTests
             {
                 "version", "date", "farmerId", "farmer", "moneyStart", "moneyAtBed", "shippedValue", "shipped", "farmPurchases",
                 "energyAtBed", "maxEnergy", "skillsStart", "skillsAtBed", "friendship", "deepestMine", "control", "playerDay", "multiplayer",
-                "committed", "mineDepths", "campaigns", "farmPurchaseDetails", "holdingsStart", "holdingsAtBed",
+                "committed", "deaths", "passedOut", "mineDepths", "campaigns", "farmPurchaseDetails", "holdingsStart", "holdingsAtBed",
             }), "exact top-level keys");
             Check(root.GetProperty("farmerId").GetString() == "9223372036854775807", "64-bit farmer id is a string");
             Check(root.GetProperty("control").ValueKind == JsonValueKind.Null && !root.GetProperty("playerDay").GetBoolean(), "legacy facts can have null control");
             Check(root.GetProperty("shippedValue").GetInt32() == 600, "shipping total");
+            Check(root.GetProperty("deaths").GetInt32() == 2 && !root.GetProperty("passedOut").GetBoolean(), "deaths are distinct from passing out");
             JsonElement item = root.GetProperty("shipped")[0];
             Check(item.GetProperty("item").GetString() == "Melon" && item.GetProperty("count").GetInt32() == 2
                 && item.GetProperty("value").GetInt32() == 600 && item.EnumerateObject().Count() == 3, "item, count and value");

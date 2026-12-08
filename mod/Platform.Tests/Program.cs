@@ -297,6 +297,8 @@ foreach (var (name, run) in WhatIfTests.All())
     Test(name, run);
 foreach (var (name, run) in HolidayForecastTests.All())
     Test(name, run);
+foreach (var (name, run) in TrustExpeditionTests.All())
+    Test(name, run);
 foreach (var (name, run) in PlannerTests.All())
     Test(name, run);
 

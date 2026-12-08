@@ -77,6 +77,7 @@ internal sealed class JobContext
 
     /// <summary>The arguments the job was called with, when it came from a tool call.</summary>
     public JObject? Args { get; init; }
+    public bool Autonomous { get; init; }
 
     /// <summary>Facts for the agent: counts, items bought, and so on.</summary>
     public Dictionary<string, object?> Report { get; } = new();
@@ -173,11 +174,21 @@ internal sealed class JobContext
         }
     }
 
+    private Action? pendingQuestionCleanup;
+
+    public Action? PendingQuestionCleanup
+    {
+        get => this.parent == null ? this.pendingQuestionCleanup : this.parent.PendingQuestionCleanup;
+        set { if (this.parent == null) this.pendingQuestionCleanup = value; else this.parent.PendingQuestionCleanup = value; }
+    }
+
     public void End(bool handBackBundleMenu)
     {
         this.ended = true;
         try
         {
+            this.PendingQuestionCleanup?.Invoke();
+            this.PendingQuestionCleanup = null;
             if (!handBackBundleMenu)
                 this.CloseBundleDonationMenu();
         }
@@ -359,7 +370,7 @@ internal sealed class JobRunner
     }
 
     /// <summary>Start a job. Must be called on the main thread.</summary>
-    public Task<JobResult> Start(string name, Func<JobContext, IEnumerable> routine, JObject? args = null)
+    public Task<JobResult> Start(string name, Func<JobContext, IEnumerable> routine, JObject? args = null, bool autonomous = false)
     {
         if (HolidayRules.BlocksJobWhilePaused(this.config().Holiday?.Status, name))
             return Task.FromResult(new JobResult(JobOutcome.Failed, HolidayRules.PausedRefusal, new(), new()));
@@ -372,7 +383,7 @@ internal sealed class JobRunner
         if (this.ctx != null)
             this.Stop(JobOutcome.Failed, I18n.Get("stop.replaced", new { job = name }), StopCause.Replaced);
 
-        this.ctx = new JobContext(name) { Args = args, Claims = this.Claims };
+        this.ctx = new JobContext(name) { Args = args, Autonomous = autonomous, Claims = this.Claims };
         this.completion = new TaskCompletionSource<JobResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         this.stack.Clear();
         this.stack.Push(routine(this.ctx).GetEnumerator());
@@ -403,7 +414,7 @@ internal sealed class JobRunner
             rod.doneFishing(Game1.player);
         Game1.player.controller = null;
         Game1.player.Halt();
-        if (this.ctx.ExpectingMenu && Game1.activeClickableMenu is { } menu
+        if (!Game1.eventUp && this.ctx.ExpectingMenu && Game1.activeClickableMenu is { } menu
             && menu is not (ChatOverlayMenu or CampaignBoardMenu or JunimoNoteMenu)
             && (this.ctx.OwnedMenu == null || this.ctx.OwnedMenu == menu))
         {
