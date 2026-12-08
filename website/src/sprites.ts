@@ -264,7 +264,74 @@ export const SPRITES: Record<string, Sprite> = {
 			"......O...O",
 			".....OO..OO"
 		]
-	}
+	},
+	"mail": {
+		"p": {
+			"R": "#d9452b"
+		},
+		"r": [
+			"",
+			"",
+			"KKKKKKKKKKKKKKKK",
+			"KWKWWWWWWWWWWKWK",
+			"KWWKWWWWWWWWKWWK",
+			"KWWWKWWWWWWKWWWK",
+			"KWWWWKWWWWKWWWWK",
+			"KWWWWWKRRKWWWWWK",
+			"KWWWWWWRRWWWWWWK",
+			"KWWWWWWWWWWWWWWK",
+			"KSSSSSSSSSSSSSSK",
+			"KKKKKKKKKKKKKKKK",
+			"",
+			""
+		]
+	},
+	"pick": {
+		"p": {
+			"G": "#8fa1b3",
+			"L": "#cfd9e2",
+			"T": "#8a5a2b"
+		},
+		"r": [
+			"",
+			"...KKKKKKKKK",
+			".KKLLLLLLLLLKK",
+			"KLLGGGKKKGGGLLK",
+			"KGGKK.KTK.KKGGK",
+			"KKK...KTK...KKK",
+			"......KTK",
+			"......KTK",
+			"......KTK",
+			"......KTK",
+			"......KTK",
+			"......KTK",
+			"......KKK",
+			""
+		]
+	},
+	"case": {
+		"p": {
+			"B": "#c98a4a",
+			"D": "#7a4519",
+			"Y": "#f2c94c"
+		},
+		"r": [
+			"",
+			"......KKKK",
+			".....K....K",
+			".....K....K",
+			"..KKKKKKKKKKKK",
+			".KBBDBBBBBBDBBK",
+			".KBBDBBBBBBDBBK",
+			".KBBDBBYYBBDBBK",
+			".KBBDBBYYBBDBBK",
+			".KBBDBBBBBBDBBK",
+			".KBBDBBBBBBDBBK",
+			"..KKKKKKKKKKKK",
+			"",
+			""
+		]
+	},
 };
 
 export type SpriteName = keyof typeof SPRITES;

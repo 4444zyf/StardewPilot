@@ -130,6 +130,14 @@ main { padding: 0 16px; }
 .note .say b { color: #2f7d32; }
 .notes.four h3 span { display: inline-grid; place-items: center; width: 44px; height: 44px; background: #ffd23e; border: 3px solid var(--f-out); margin-right: 6px; font-size: 30px; }
 
+/* the long-game board: notes for the next release carry a red stamp */
+.note .stamp {
+	position: absolute; top: 16px; right: 14px; font-size: 24px; line-height: 1.2; color: #c0221a; padding: 0 8px 2px;
+	border: 3px solid #c0221a; border-radius: 4px; transform: rotate(4deg); background: #fff7dccc;
+}
+.photos.long { margin-top: 56px; }
+.photo.mid { grid-column: 1 / -1; justify-self: center; width: min(664px, 100%); transform: rotate(.6deg); }
+
 /* screenshots, pinned like photos; shown at half size so each game pixel stays whole */
 .photos { display: grid; grid-template-columns: 1fr 1fr; gap: 40px 34px; align-items: start; }
 .photo { background: #fff7dc; padding: 12px 12px 14px; box-shadow: 6px 6px 0 #0006; position: relative; transform: rotate(-.8deg); }

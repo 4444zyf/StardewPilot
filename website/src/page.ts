@@ -16,6 +16,10 @@ export const SITE = "https://getstardewpilot.pages.dev";
 const NOTE_ICONS = ["bubble", "can", "moon", "book", "clock", "heart"];
 /** The screenshots (website/shots.sh), in the order of shots.items. */
 const SHOTS = ["morning", "chat", "ask"];
+/** One sprite per note on the long-game board, in the order of long.notes. */
+const LONG_ICONS = ["case", "heart", "pick", "sprout", "mail", "check"];
+/** The long-game screenshots (assets/shots/common, the same in every language), in the order of long.shots. */
+const LONG_SHOTS: [string, number, number][] = [["film", 1020, 414], ["pendant", 640, 245]];
 /** The calendar: Spring starts on a Monday. Today is the 12th, a Friday. */
 const TODAY = 12;
 const RAIN = [3, 9, 10, 20];
@@ -76,7 +80,7 @@ ${LANGS.filter((l) => l !== lang).map((l) => `<link rel="alternate" hreflang="${
 	<div class="posts"><i></i><i></i></div>
 </div>
 <nav class="jump">
-	<a class="frame thin" href="#jobs">${e(t.nav.jobs)}</a><a class="frame thin" href="#shots">${e(t.nav.shots)}</a><a class="frame thin" href="#calendar">${e(t.nav.calendar)}</a><a class="frame thin" href="#start">${e(t.nav.start)}</a>
+	<a class="frame thin" href="#jobs">${e(t.nav.jobs)}</a><a class="frame thin" href="#long">${e(t.nav.long)}</a><a class="frame thin" href="#shots">${e(t.nav.shots)}</a><a class="frame thin" href="#calendar">${e(t.nav.calendar)}</a><a class="frame thin" href="#start">${e(t.nav.start)}</a>
 </nav>
 <div class="lead"><div class="frame">
 	<p>${e(t.lead.text)}</p>
@@ -93,6 +97,22 @@ ${t.jobs.notes.map((n, i) => `		<article class="note">
 			<p>${e(n.text)}</p>
 			<p class="say">${e(t.jobs.try)} <b>${e(n.say)}</b></p>
 		</article>`).join("\n")}
+	</div>
+</section>
+
+<section class="board2" id="long">
+	<h2 class="frame thin">${e(t.long.title)}</h2>
+	<p class="sub">${e(t.long.lead)}</p>
+	<div class="notes">
+${t.long.notes.map((n, i) => `		<article class="note">
+			<div class="kind">${e(n.tag)}</div><span class="stamp">${e(t.long.next)}</span>${sprite(LONG_ICONS[i], 4)}
+			<h3>${e(n.title)}</h3>
+			<p>${e(n.text)}</p>
+			<p class="say">${e(t.jobs.try)} <b>${e(n.say)}</b></p>
+		</article>`).join("\n")}
+	</div>
+	<div class="photos long">
+${LONG_SHOTS.map(([name, w, h], i) => `		<figure class="photo ${i === 0 ? "wide" : "mid"}"><a href="${base}assets/shots/common/${name}.png"><img src="${base}assets/shots/common/${name}.png" width="${w}" height="${h}" loading="lazy" alt="${e(t.long.shots[i].alt)}"></a><figcaption>${e(t.long.shots[i].caption)}</figcaption></figure>`).join("\n")}
 	</div>
 </section>
 

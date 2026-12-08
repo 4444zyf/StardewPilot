@@ -6,6 +6,7 @@
 	"nav": {
 		"language": "Langue",
 		"jobs": "Ce qu'il fait",
+		"long": "Sur la durée",
 		"shots": "En jeu",
 		"calendar": "Calendrier",
 		"start": "Commencer"
@@ -14,7 +15,7 @@
 		"tagline": "un copilote pour votre ferme"
 	},
 	"lead": {
-		"text": "Un mod de copilote IA pour Stardew Valley. Posez-lui vos questions, confiez-lui les corvées, ou apprenez-lui votre routine en la faisant une fois.",
+		"text": "Un mod de copilote IA pour Stardew Valley. Posez-lui vos questions, confiez-lui les corvées, ou apprenez-lui votre routine en la faisant une fois. Donnez-lui un but pour l'année, ou la ferme pendant votre absence.",
 		"download": "Télécharger",
 		"source": "Code sur GitHub"
 	},
@@ -55,8 +56,61 @@
 			{
 				"tag": "C'est vous",
 				"title": "Il demande d'abord",
-				"text": "Expédier, vendre, offrir et les gros achats vous sont demandés dans le jeu. Bougez, et il s'arrête aussitôt.",
+				"text": "Expédier, offrir et les gros achats vous sont demandés dans le jeu. Un bouquet ou un pendentif, toujours. Bougez, et il s'arrête aussitôt.",
 				"say": "Oui · Oui, et ne plus demander · Non"
+			}
+		]
+	},
+	"long": {
+		"title": "Sur la durée",
+		"lead": "Dans la prochaine version, chacun joué d'abord dans le vrai jeu. Pour les essayer dès maintenant, compilez depuis les sources.",
+		"next": "bientôt",
+		"notes": [
+			{
+				"tag": "Vacances",
+				"title": "Il garde la ferme",
+				"text": "Absent une semaine ? Signez un contrat dans le jeu : combien de temps, ce qu'il peut expédier, le plus qu'il peut dépenser. Il joue chaque jour et vous écrit une lettre de retour.",
+				"say": "garde la ferme jusqu'au 8 printemps, pas de cadeaux"
+			},
+			{
+				"tag": "Campagnes",
+				"title": "Un but au long cours",
+				"text": "Une salle du Centre communautaire, six cœurs, un mariage. Un tableau sur F8 suit les cœurs, le bouquet, la maison et le pendentif. Ces cadeaux-là demandent toujours.",
+				"say": "je veux épouser Leah"
+			},
+			{
+				"tag": "Expédition",
+				"title": "Tout au fond",
+				"text": "Une descente à la mine sous contrat : l'étage, quand remonter, ce qu'il peut manger, ce que vous pourriez perdre. Dix essais : étages 85 à 89, jamais assommé.",
+				"say": "descends à l'étage 80 aujourd'hui"
+			},
+			{
+				"tag": "Plans",
+				"title": "Dessiner la ferme",
+				"text": "Arroseurs et chemins apparaissent sur votre ferme comme des fantômes transparents. Dites oui, et il les fabrique et les pose les jours suivants.",
+				"say": "des arroseurs de qualité dans le champ sud"
+			},
+			{
+				"tag": "Courrier",
+				"title": "Lettre à l'aube",
+				"text": "Après une journée jouée : ventes, achats, choix faits pour vous, sa prévision d'or et le résultat, les trouvailles du jour et les derniers jours pour semer.",
+				"say": "qu'as-tu fait hier ?"
+			},
+			{
+				"tag": "Confiance",
+				"title": "Elle se mérite",
+				"text": "Après assez de oui à ses propres achats, il propose de ne plus demander sous une limite que vous l'avez vu gagner. Plafonnée, et deux non la retirent.",
+				"say": "Oui, et ne plus demander jusqu'à 1 200 g"
+			}
+		],
+		"shots": [
+			{
+				"caption": "Le film de la ferme, si vous l'activez : une photo de toute la ferme chaque matin. L'hiver, puis le printemps.",
+				"alt": "La même ferme vue en entier, en hiver et au printemps"
+			},
+			{
+				"caption": "Leah courtisée. Un pendentif n'est jamais offert sans votre oui.",
+				"alt": "Une question en jeu : offrir le pendentif de sirène à Leah ? Oui ou Non"
 			}
 		]
 	},
@@ -121,7 +175,7 @@
 		],
 		"rulesTitle": "Règles de la maison",
 		"rules": [
-			"Expédier, vendre, offrir et les achats de plus de 500 g vous sont demandés d'abord",
+			"Expédier, offrir, donner aux paquets et les achats de plus de 500 g vous sont demandés d'abord. Un bouquet ou un pendentif, toujours",
 			"Bougez ou utilisez un outil, et il s'arrête aussitôt. F9 le désactive",
 			"À 23 h 30 le travail s'arrête et le fermier va se coucher",
 			"Sa mémoire et votre journal sont de simples fichiers sur votre ordinateur. L'état du jeu ne va qu'au modèle que vous choisissez"

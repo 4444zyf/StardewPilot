@@ -6,6 +6,7 @@
 	"nav": {
 		"language": "Language",
 		"jobs": "Jobs",
+		"long": "The long game",
 		"shots": "In the game",
 		"calendar": "Calendar",
 		"start": "Get started"
@@ -14,7 +15,7 @@
 		"tagline": "a copilot for your farm"
 	},
 	"lead": {
-		"text": "An AI copilot mod for Stardew Valley. Ask it anything, hand it the chores, or teach it your routine by doing it once.",
+		"text": "An AI copilot mod for Stardew Valley. Ask it anything, hand it the chores, or teach it your routine by doing it once. Give it a goal for the whole year, or the farm while you are away.",
 		"download": "Download",
 		"source": "Source on GitHub"
 	},
@@ -55,8 +56,61 @@
 			{
 				"tag": "Your call",
 				"title": "It asks first",
-				"text": "Shipping, selling, gifts and big purchases ask you in the game. Move, and it stops at once.",
+				"text": "Shipping, gifts and big purchases ask you in the game. A bouquet or a pendant always does. Move, and it stops at once.",
 				"say": "Yes · Yes, and don't ask again · No"
+			}
+		]
+	},
+	"long": {
+		"title": "The long game",
+		"lead": "Coming in the next release, each one played in the real game first. To try them now, build from source.",
+		"next": "next",
+		"notes": [
+			{
+				"tag": "Holiday",
+				"title": "Mind the farm",
+				"text": "Away for a week? Sign a contract in the game: how long, what it may ship, the most it may spend. It plays every day and writes you a homecoming letter.",
+				"say": "run the farm until Spring 8, no gifts"
+			},
+			{
+				"tag": "Campaigns",
+				"title": "Chase a goal",
+				"text": "A Community Center room, six hearts, a wedding. A board on F8 tracks hearts, the bouquet, the house and the pendant. Gifts like those always ask.",
+				"say": "I want to marry Leah"
+			},
+			{
+				"tag": "Expedition",
+				"title": "Go deep",
+				"text": "A mine run under a contract: the floor, when to turn back, the food it may eat, what you could lose. Ten playtest runs, floors 85 to 89, never knocked out.",
+				"say": "go to floor 80 today"
+			},
+			{
+				"tag": "Planner",
+				"title": "Draw the farm",
+				"text": "Sprinklers and paths appear on your farm as see-through ghosts. Say yes, and it crafts and builds them over the next days.",
+				"say": "quality sprinklers on the south field"
+			},
+			{
+				"tag": "Letters",
+				"title": "Mail at dawn",
+				"text": "After a day it played: what it sold and bought, what it chose for you, its gold forecast and how it went, today's finds and last chances to plant.",
+				"say": "what did you do yesterday?"
+			},
+			{
+				"tag": "Trust",
+				"title": "Earned, not given",
+				"text": "Say yes to enough of its own purchases, and it offers to stop asking below a limit you saw it earn. Capped, and two no's take it away.",
+				"say": "Yes, and don't ask up to 1,200g"
+			}
+		],
+		"shots": [
+			{
+				"caption": "The farm film, if you switch it on: one picture of the whole farm each morning. Winter, then spring.",
+				"alt": "The same farm seen whole, in winter and in spring"
+			},
+			{
+				"caption": "Courting Leah. A pendant is never given without your yes.",
+				"alt": "An in-game question: give Mermaid's Pendant to Leah? Yes or No"
 			}
 		]
 	},
@@ -121,7 +175,7 @@
 		],
 		"rulesTitle": "House rules",
 		"rules": [
-			"Shipping, selling, gifts and purchases over 500g ask you first",
+			"Shipping, gifts, bundle donations and purchases over 500g ask you first. A bouquet or a pendant always asks",
 			"Move or use a tool, and it stops at once. F9 switches it off",
 			"At 11:30pm work stops and the farmer goes to bed",
 			"Its memory and your diary are plain files on your computer. Game state goes only to the model you choose"

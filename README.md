@@ -4,7 +4,7 @@
 
 **An AI copilot mod for Stardew Valley.**
 
-Ask it anything, hand it the chores, or teach it your routine by doing it once. It plays the way a player does, and asks before anything that matters.
+Ask it anything, hand it the chores, or teach it your routine by doing it once. Give it a long goal, or the farm for a week while you are away. It plays the way a player does, and asks before anything that matters.
 
 [![Release: v0.4.1](https://img.shields.io/badge/release-v0.4.1-e07a1f)](https://github.com/4444zyf/StardewPilot/releases/latest)
 ![Stardew Valley 1.6](https://img.shields.io/badge/Stardew%20Valley-1.6-5fae2d)
@@ -12,7 +12,7 @@ Ask it anything, hand it the chores, or teach it your routine by doing it once. 
 ![Node ≥ 22.19](https://img.shields.io/badge/node-%E2%89%A5%2022.19-8fd18b)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-f2b84b)](LICENSE)
 
-[Website](https://getstardewpilot.pages.dev) · [Introduction](#introduction) · [Features](#features) · [Installation](#installation) · [Usage](#usage) · [Settings](#settings) · [Tools](#tools) · [Contributing](#contributing)
+[Website](https://getstardewpilot.pages.dev) · [Introduction](#introduction) · [What's new](#whats-new) · [Features](#features) · [Installation](#installation) · [Usage](#usage) · [Settings](#settings) · [Tools](#tools) · [Contributing](#contributing)
 
 English · 简体中文 · Français · Русский in the game
 
@@ -30,16 +30,36 @@ StardewPilot is a copilot that lives in your game. It has two parts: a SMAPI mod
 4. **Play by itself** toward a goal you set, a whole day at a time.
 5. **Learn your habits** by keeping a diary of what you do by hand.
 6. **Learn a routine** you show it once, and run it on request or on a schedule.
+7. **Chase a long goal** across seasons: a Community Center room, six hearts, a wedding, a mine floor, a sum of gold.
+8. **Mind the farm while you are away**, under a contract you sign in the game, and write to you about it.
 
 A few ideas shape it:
 
 - **The model plans; fixed code does the work.** The model decides what to do. Routines written in C# walk the farmer, spend energy and game time, and use the game's own menus, the way a player would.
-- **Some rules the model cannot override.** Shipping, selling, gifts and large purchases ask you in the game. Moving stops it at once. At 11:30pm the farmer goes to bed. These are enforced in the mod, not asked of the model.
+- **Some rules the model cannot override.** Shipping, gifts, bundle donations and large purchases ask you in the game; a bouquet or a pendant always does. Moving stops it at once. At 11:30pm the farmer goes to bed. These are enforced in the mod, not asked of the model.
 - **It answers from the game, not the wiki.** Knowledge tools read the running game's data and functions, so answers match your save and version.
 - **Your keys stay out of the game.** The bridge listens only on 127.0.0.1 behind a token. Sign-ins and API keys live in the agent's own folder; the game never sees them.
 
 > [!NOTE]
 > Played and tested on Linux. **Windows: automated tests pass; not yet played by a person.** macOS should work but is untested. If you try it on Windows, please fill in the [Windows test report](https://github.com/4444zyf/StardewPilot/issues/new?template=windows-test.yml).
+
+## <img src="website/assets/readme/heart.svg" width="32" alt=""> What's new
+
+> [!IMPORTANT]
+> These features are in the next release and are **not in v0.4.1** yet. To try them now, build from source ([below](#from-source)). Each one was played in the real game before it went in; the playtest reports are in [`docs/`](docs/).
+
+- **[Holiday mode](#holiday-mode).** "Run the farm until Spring 8, spend at most 5,000g, no gifts." You read the contract and sign it in the game. The copilot plays every day until then, only ships what the farm gained while you were gone, and leaves a homecoming letter and a report.
+- **[Campaigns](#campaigns) and marriage.** Name a long goal, or the villager you want to marry. A board on <kbd>F8</kbd> tracks hearts, the bouquet, the house, the pendant and the wedding day. A bouquet or a pendant is never given without your yes.
+- **[The expedition](#the-expedition).** "Go to floor 80 today." A contract names the floor, when to turn back, the leave-by time, the food it may eat and what you could lose. In ten playtest runs it reached floors 85 to 89 and never fell.
+- **[The farm planner](#the-farm-planner).** "Quality sprinklers on the south field, a stone path to the barn." The draft appears on the farm as see-through sprites. You approve it, and it is crafted and built over the next days.
+- **[The morning letter](#the-morning-letter).** After a day the copilot played, a letter in your mailbox: what it sold and bought, what it chose for you, its forecast and how it went, today's finds, and the almanac's last chances.
+- **[Earned trust](#earned-trust).** After you have said yes to enough of its own purchases, the spend question offers "don't ask up to 1,200g". The limit has a hard cap, and two "no"s in a week take it away.
+- **[Event answers](#event-answers).** When nobody is at the keyboard, the copilot answers festival and cutscene questions, and plays the heart events of the villager you are courting instead of skipping them.
+- **[The farm film](#the-farm-film)** (opt-in). One picture of the whole farm each morning, so you can watch a season go by.
+
+<p align="center">
+<img src="website/assets/shots/common/pendant.png" alt="The game asks before the copilot gives Leah the Mermaid's Pendant" width="49%"> <img src="website/assets/shots/common/film.png" alt="The farm film: the same farm in winter and in spring" width="49%">
+</p>
 
 ## <img src="website/assets/readme/star.svg" width="32" alt=""> Features
 
@@ -47,7 +67,7 @@ A few ideas shape it:
 | --- | --- |
 | **Private chat** | <kbd>F8</kbd> opens a chat only you see; it never goes to the shared co-op chat. In single-player the clock stops while it is open and while the agent thinks. |
 | **Tips and warnings** | Rule checks notice things worth saying (crops still dry in the evening, a birthday or festival, rain tomorrow, low energy far from home) and the agent words them. Warnings that must land before you act appear at once: a Community Center bundle item dropped in the shipping bin or sold to a shop, being out after midnight, energy almost gone. |
-| **Morning briefing** | Weather, luck, birthdays, what is ready, last chances, yesterday's result, today's habit and routines. |
+| **Morning briefing** | Weather, luck, birthdays, what is ready, last chances, yesterday's result, today's habit and routines. *Next:* today's forage and the Traveling Cart items a bundle needs, and the almanac: the last day to plant the seeds you own, crops that will not ripen in time, shops closed tomorrow. |
 | **Autopilot** | Walks between maps and runs tasks: planting, watering, harvest, forage, shopping, shipping, chests, animals, machines, talking and gifts. <kbd>F9</kbd> switches it off and on. |
 | **Fishing and the mines** | Finds open water, casts and plays the fishing minigame. Goes down mine floors, breaks rocks for ladders, and fights monsters next to the farmer. |
 | **Self-play** | <kbd>F10</kbd> or "play by yourself, goal: earn 5,000g by summer". It plans each morning, plays the day, writes a summary and goes to bed, within a daily model budget. |
@@ -55,6 +75,12 @@ A few ideas shape it:
 | **Put my things away** | Empties the backpack into your own chests the way you already sort them. |
 | **Teach by showing** | Say "watch me", do a task once, and name it. It plays back the steps it would run; you can change them before saving. |
 | **Routines that start themselves** | "Do my truffle run every morning", "offer my town run at 4pm on Fridays". Offered when due and started with <kbd>F7</kbd>, or at 6am by itself if you touch nothing. |
+| **Campaigns** *(next)* | Long goals with a board on <kbd>F8</kbd>: a Community Center room, hearts, marriage, gold, a skill, a mine floor. Up to three at once; the first leads each day's plan. |
+| **Holiday mode** *(next)* | The copilot runs the farm for up to 28 days under a contract you sign in the game, and writes you a homecoming letter. |
+| **The expedition** *(next)* | A deep mine run under a contract: target floor, turn-back health, leave-by time, the food it may eat. |
+| **The farm planner** *(next)* | Sprinkler grids and paths drafted as ghosts on your farm, built after you approve. <kbd>F6</kbd> shows or hides the ghosts. |
+| **Morning letter** *(next)* | After a self-played day: sales, purchases, choices made for you, the copilot's gold forecast and how it went. |
+| **Learned routines** *(next)* | When the copilot repeats the same jobs on 3 of 7 days, the letter offers to save them as a routine. |
 | **Languages** | The mod's own text follows the game's language: English, 简体中文, Français and Русский. The copilot answers in the language you write in. |
 | **Any model** | A subscription (ChatGPT Plus/Pro, GitHub Copilot and others), an API key, or a local model (Ollama, llama.cpp, any OpenAI-compatible service), set up on a settings page. |
 | **Memory you can read** | Notes, goals, plans, day summaries and the diary are plain files in the mod folder. |
@@ -71,6 +97,70 @@ Ask the copilot to track a long-term target. Try “finish the Crafts Room,” �
 Open the private chat with <kbd>F8</kbd>, then select **Campaigns**. The board shows progress, up to three next steps, and approaching deadlines. The morning letter shows the leading campaign and any milestones. A campaign ends when it reaches its target.
 
 For a Community Center campaign, approve item donations in the game prompt if you want the copilot to hand them in. Vault payments follow the spend permission. Ask the copilot to list your campaigns or clear one at any time.
+
+In chat, name the villager you want to marry. Confirm the marriage campaign in the game. The board tracks hearts, the bouquet, the house upgrade, the pendant, and the wedding date. The copilot buys the Mermaid's Pendant from the Old Mariner (on the beach, on a rainy day) under the usual spending rules; the house upgrade is left to you. A Bouquet, Mermaid's Pendant or Void Ghost Pendant is never given without a yes in the game, even with standing permission for gifts or full self-play, and the question has no "don't ask again". The courted villager's heart events are played, not skipped.
+
+**Downgrade compatibility.** Before returning to a build that predates marriage campaigns, clear active marriage campaigns or back up the farm's `campaigns.json`. Older builds can read the entire campaign list as empty if it contains a marriage campaign.
+
+### Holiday mode
+
+Tell the copilot how long you will be away and what it may do: "run the farm until Spring 8, spend at most 5,000g, no gifts". The full contract opens in the game for you to read, and then asks one yes or no (never "don't ask again", even with full self-play). Single-player only.
+
+| Term | Default |
+| --- | --- |
+| Shipping | allowed |
+| Gifts | not allowed |
+| Bundle donations | not allowed |
+| Total spending | 0g |
+| Keep today's stock | on: it ships, gives or donates only what the farm gained during the holiday, and keeps protected items out of machines and crafting |
+| Model tokens | at most 3M per day |
+| Length | up to 28 days, today included |
+
+While the holiday runs, the contract is the only permission: your standing permissions and `FullSelfPlay` do not apply, and anything the contract forbids fails at once without a question. The copilot answers night screens and event questions itself. The holiday ends the morning after its last day, at the token cap, or after two days in a row with no finished job; the clock then waits until you touch the game. Moving or clicking pauses it, and only you can resume it. A holiday survives a restart of the game.
+
+You come home to a letter in the mailbox and a report in the chat (also in `holiday/<first-day>-report.md`): gold, what was shipped and bought, what it chose for you, and what went wrong. A copy of the save and the memory from the first morning is kept, in case you want the farm back as it was; restoring it is up to you.
+
+### The expedition
+
+"Go to floor 80 today." The game shows a contract with one yes or no:
+
+- the target floor (1 to 120; it never goes into the Skull Cavern);
+- the health at which it turns back (30% to 70%), and the time it leaves by (8pm at the latest);
+- the food it may eat, from the backpack only, with counts;
+- the stake: your best weapon, up to three stacks of what you carry, and the most gold you could lose if the farmer is knocked out.
+
+It eats when health drops near the turn-back line, and leaves at the target, the health line, the leave-by time, when the food runs out, or when the backpack is full. One expedition a day; after one ends for health, food or time, the mines are closed to the copilot until tomorrow. It refuses to start with a full backpack, and during a holiday. In ten playtest runs it reached floors 85 to 89 and was never knocked out; most runs ended when the food ran out.
+
+### The farm planner
+
+"Quality sprinklers on the south field, and a stone path to the barn." The copilot drafts the plan, and the farm shows it as see-through sprites where each piece will go. The game asks you to approve it (always, even with full self-play), with a second question that names every tree it would cut. A plan that would block a door is refused. After approval it crafts what is missing (asking before it takes materials from your chests) and builds over the next days; the briefing and the letter say how far it got ("3 of 5 placed, waiting for 2 Iron Bars"). <kbd>F6</kbd> (`PlanGhostsKey`) hides and shows the ghosts. Sprinklers and paths on the Farm map, single-player for now.
+
+### The morning letter
+
+After a day with self-play jobs, a letter from the copilot waits in your mailbox (`SelfPlay.MorningLetter`). It says what it sold and bought, any choice it made for you, and the day's numbers. It can also carry:
+
+- **The forecast.** Each self-played morning the copilot predicts the day's gold as a range. A day is scored only if the copilot played all of it, and the letter keeps count: "the last 10 forecasts: 7 in range".
+- **Today's finds.** Forage by map, and Traveling Cart items an open bundle or campaign needs.
+- **The almanac.** The last day to plant the seeds you own, and crops that will not ripen before the season ends.
+- **Who answered** an event question while you were away, and what a knock-out in the mines cost.
+- **A routine to keep.** When the copilot ran the same jobs on 3 of the last 7 days, the letter offers to save them as a routine. Say yes in the chat, then yes in the game.
+
+### Earned trust
+
+Purchases the copilot makes for itself in self-play ask when they cost more than `Autopilot.ConfirmSpendAbove` (500g). When your last 10 answers to such questions hold no "no" and at least 5 yeses, the question offers a fourth answer: "Yes, and don't ask up to 1,200g", where the amount comes from what you already approved. The rules:
+
+- The earned limit is at most 5,000g, and purchases under it may total at most three times the limit in one day.
+- It never covers purchases you ordered in the chat, campaign purchases, the backpack, the Community Center vault, the pendant, or any question that is always asked. It is not used in unattended play or on holiday.
+- Two "no"s within 7 days remove it, and the letter says so. "Ask me more" in the chat removes it at once.
+- `ConfirmSpendAbove` in your `config.json` is never changed. The answers are kept in `trust/` in the memory folder.
+
+### Event answers
+
+When nobody is at the keyboard (unattended self-play or a holiday), the copilot answers the questions in festivals and cutscenes. If it has not answered in 60 seconds, the mod takes the first answer. The heart events of a villager named in a friendship or marriage campaign are played instead of skipped. The morning letter says who chose what.
+
+### The farm film
+
+Set `FarmFilm` to `true`, and the first time you reach the farm before 9am each day, the mod saves one picture of the whole farm in the game's screenshot folder. Side by side, they show a season go by. Each picture pauses the game for about two seconds and takes about 2 MB.
 
 ## <img src="website/assets/readme/book.svg" width="32" alt=""> How it works
 
@@ -151,6 +241,7 @@ Type `pilot_diagnose` in the SMAPI console. It prints a self-check (versions, wh
 | <kbd>F9</kbd> | Switches the autopilot off and on |
 | <kbd>F10</kbd> | Starts or stops self-play |
 | <kbd>F7</kbd> | Starts the routine on offer |
+| <kbd>F6</kbd> | Shows or hides the farm planner's ghosts (`PlanGhostsKey`) |
 
 Ask things like "what should I do today?", "what does Abigail like?", "which crops need water?", "plant my parsnip seeds and water them" or "buy 5 cauliflower seeds".
 
@@ -158,8 +249,11 @@ Ask things like "what should I do today?", "what does Abigail like?", "which cro
 
 - At 11:30pm work stops and the farmer goes to bed.
 - Tool use stops before energy runs out.
-- Shipping, selling, gifting and purchases over 500g ask you first in an in-game question ("Yes", "Yes, and don't ask again", "No"). Using a chest in another farmer's house always asks.
-- Moving or using a tool yourself stops the autopilot at once; so does a cutscene, festival or dialogue.
+- Shipping, gifting, bundle donations and purchases over 500g ask you first in an in-game question ("Yes", "Yes, and don't ask again", "No"). Using a chest in another farmer's house always asks.
+- A Bouquet, Mermaid's Pendant or Void Ghost Pendant always asks, with no "don't ask again". So do a marriage campaign, a holiday, an expedition and a farm plan.
+- The copilot's own purchases can earn a limit under which they no longer ask ([earned trust](#earned-trust)); purchases you order in the chat still ask.
+- On holiday the contract replaces the questions: what it does not allow fails at once.
+- Moving or using a tool yourself stops the autopilot at once (on holiday it pauses the holiday); so does a cutscene, festival or dialogue.
 - After three failed actions in a row the agent must stop and explain.
 
 ### Tips and warnings
@@ -170,7 +264,7 @@ Rule checks in the mod notice things worth saying, and the agent words each tip 
 
 Press <kbd>F10</kbd>, or ask "play by yourself, goal: earn 5,000g by summer". Without a goal the copilot follows a balanced first-year checklist. Each morning it writes a short plan for the day (shown in the chat; change it by telling the copilot), works through it, writes a summary at bedtime and goes to sleep. Moving, or pressing <kbd>F10</kbd> again, hands control back. A daily model budget (`SelfPlay.DailyRequestBudget`) caps the cost; when it runs out, self-play rests for the rest of the day (the farmer still goes to bed at the stop time) and goes on the next morning.
 
-To let it play for days with nobody at the keyboard, set `SelfPlay.Unattended` and `Autopilot.FullSelfPlay` to `true`. The mod then answers the screens a player would: the shipping summary and level-ups at night (professions are chosen from a fixed table and named in the chat), dialogue, and skippable events. It goes on by itself when nobody answers, and self-play comes back on after the game is started again. Each self-played day leaves a record in the mod's data folder (`selfplay/<date>.json`): gold, requests, tokens, real minutes, halts, and everything the mod did for the absent player. The copilot learns from it: each morning it sees the causes that keep failing its jobs (the same tree in the way, a full backpack) and keeps its own short lessons (`lessons.md`, at most 12) that it follows and revises. Festival maps are left alone while the festival is set up, and, unattended, until it ends.
+To let it play for days with nobody at the keyboard, the simplest way is [holiday mode](#holiday-mode). Or set `SelfPlay.Unattended` and `Autopilot.FullSelfPlay` to `true`. The mod then answers the screens a player would: the shipping summary and level-ups at night (professions are chosen from a fixed table and named in the chat), dialogue, and skippable events, and the copilot answers event questions ([event answers](#event-answers)). It goes on by itself when nobody answers, and self-play comes back on after the game is started again. Each self-played day leaves a record in the mod's data folder (`selfplay/<date>.json`): gold, requests, tokens, real minutes, halts, and everything the mod did for the absent player. The copilot learns from it: each morning it sees the causes that keep failing its jobs (the same tree in the way, a full backpack) and keeps its own short lessons (`lessons.md`, at most 12) that it follows and revises. Festival maps are left alone while the festival is set up, and, unattended, until it ends.
 
 ### Apprentice mode
 
@@ -214,7 +308,7 @@ The mod's own text (the chat window, tips and warnings without the copilot, ques
 
 ### Memory
 
-Memory lives in `Mods/StardewPilot/data/<farm>/player-<id>/` as plain files you can read and edit: `notes.md`, `goal.txt`, `plan.md` and `days/<date>.md`. It follows the game's save: what the copilot writes during a day is kept only if the day is saved (you sleep), just like the game. Each game day starts a fresh agent session seeded from these files.
+Memory lives in `Mods/StardewPilot/data/<farm>/player-<id>/` as plain files you can read and edit: `notes.md`, `goal.txt`, `plan.md`, `lessons.md` and `days/<date>.md`, with `campaigns.json`, `routines.json`, `plans/` (farm plans), `forecasts/`, `trust/`, `holiday/` and `selfplay/` (one record per self-played day) beside them. It follows the game's save: what the copilot writes during a day is kept only if the day is saved (you sleep), just like the game. Each game day starts a fresh agent session seeded from these files.
 
 ## <img src="website/assets/readme/clock.svg" width="32" alt=""> Settings
 
@@ -228,12 +322,16 @@ In the mod's `config.json`:
 | `Warnings` | `true` | Instant fixed-text warnings |
 | `TellMeEverything` | `false` | Allow spoilers about content the save has not reached |
 | `MorningBriefing` | `true` | A short briefing at the start of each game day (off when `Chattiness` is `Off`) |
+| `Forecast` | `true` | In self-play, the copilot predicts each day's gold and the morning letter scores it |
+| `TodaysFinds` | `true` | Forage and Traveling Cart finds in the briefing and the letter |
+| `FarmFilm` | `false` | One picture of the whole farm each morning, in the game's screenshot folder |
+| `PlanGhostsKey` | `F6` | Shows or hides the farm planner's ghosts |
 | `PauseWhileThinking` | `true` | Single-player: stop the clock while the agent thinks (not while it acts) |
 | `Autopilot.ToggleKey` | `F9` | Switches the autopilot off and on |
 | `Autopilot.StopWorkAt` | `2330` | Game time when work stops and the farmer goes to bed |
 | `Autopilot.MakeRoom` | `off`, or `store` in unattended self-play | On a full backpack, fishing, harvesting, foraging, and animal chores can take one storage trip if there is time to return. `store-and-ship` can ship leftovers with standing shipping permission and keeps bundle items. Set `off` to disable trips in unattended play |
 | `Autopilot.MinEnergy` | `10` | Tool use stops before energy drops below this |
-| `Autopilot.ConfirmSpendAbove` | `500` | Purchases above this ask first |
+| `Autopilot.ConfirmSpendAbove` | `500` | Purchases above this ask first (an [earned limit](#earned-trust) can cover the copilot's own purchases; this setting is never changed) |
 | `Autopilot.AlwaysAllow` | all `false` | Standing permissions: `Ship`, `Sell`, `Spend`, `Gift`, `Trash` |
 | `Autopilot.FullSelfPlay` | `false` | No confirmations at all (other players' things in co-op still ask) |
 | `Autopilot.CutTreesInTheWay` | `true` | On your own farm, when wild trees close every way, walking cuts the fewest needed (never fruit or tapped trees) |
@@ -263,7 +361,7 @@ In local split-screen, the copilot, self-play records, and morning letters are a
 The agent's only tools come from the bridge. The knowledge tools answer from the running game: its data files, and its own functions where it has one (machine output, sell prices, craftable counts, the Collections page). Each result says which parts were computed by the mod instead (for example "possible now" for fish and gold per day for crops). The mod does not read the wiki.
 
 <details>
-<summary><b>Knowledge tools</b> (26)</summary>
+<summary><b>Knowledge tools</b> (29)</summary>
 
 | Tool | What it returns |
 |---|---|
@@ -292,6 +390,9 @@ The agent's only tools come from the bridge. The knowledge tools answer from the
 | `get_animals` | Farm animals, pets and their buildings: petted, produce ready, feeding spots, hay |
 | `get_activity_log` | What the player did on recent days, as the mod watched it (today so far included) |
 | `get_habits` | The player's habits with their evidence: usual morning, bedtime, rainy days and weekdays |
+| `list_campaigns` | Active campaigns with progress, next steps and deadlines |
+| `get_farm_layout` | Part of the farm as tile rows, with existing sprinkler coverage |
+| `get_plan` | The farm plan: draft or approved, what is placed, what is missing |
 | `list_routines` | The player's saved routines, with their steps in words, whether each can run, and each schedule with today's state |
 
 </details>
@@ -323,11 +424,21 @@ The agent's only tools come from the bridge. The knowledge tools answer from the
 | `start_lesson`, `end_lesson` | "Watch me": records what the player does, then proposes a routine from it |
 | `save_routine`, `forget_routine` | Saves the proposed routine (with the player's changes, after an in-game yes), or deletes one |
 | `run_routine` | Runs a saved routine, its steps one after another as one job |
+| `set_campaign`, `clear_campaign` | Starts a long goal (after an in-game yes), or ends one |
+| `donate_to_bundle` | Walks to the Community Center and donates an item to a bundle (asks like a gift), or pays the Vault in gold under the spend rules |
+| `buy_mermaid_pendant` | Buys the pendant from the Old Mariner on a rainy beach |
+| `start_expedition` | Proposes a deep mine run under a contract, and runs it after an in-game yes |
+| `plan_sprinkler_grid`, `plan_path`, `discard_plan` | Drafts a farm plan, shown as ghosts on the farm |
+| `approve_plan`, `build_plan`, `craft_items` | Asks you to approve the plan, then crafts what is missing and places it |
+| `start_holiday`, `resume_holiday`, `end_holiday` | Proposes a holiday contract, resumes a paused one (after an in-game yes), or ends it |
+| `answer_event` | Picks an answer to a festival or cutscene question when nobody is at the keyboard |
+| `save_learned_routine` | Saves a job sequence the copilot repeated, after your yes |
+| `remove_earned_spend_limit` | Removes the earned purchase limit ("ask me more") |
 | `schedule_routine`, `unschedule_routine` | Gives a routine a schedule (offered when due, or by itself at 6am; after an in-game yes), or removes it |
 
 </details>
 
-Memory and self-play tools include `read_memory`, `write_notes`, `write_lessons`, `write_day_plan`, `write_day_summary`, and `set_self_play`. The optional `letter` field on `write_day_summary` adds a short note to the next morning’s letter.
+Memory and self-play tools include `read_memory`, `write_notes`, `write_lessons`, `write_day_plan` (with an optional gold `forecast`), `write_day_summary`, and `set_self_play`. The optional `letter` field on `write_day_summary` adds a short note to the next morning’s letter.
 
 ## <img src="website/assets/readme/sprout.svg" width="32" alt=""> Documentation
 
@@ -337,6 +448,9 @@ The design documents explain why each part works the way it does:
 - [Settings and sign-in](docs/2026-11-15-agent-settings-and-login-design.md) · [Knowledge tools and Windows](docs/2026-11-15-knowledge-and-windows-design.md)
 - [Daily helpers and chores](docs/2026-11-16-daily-helpers-and-chores-design.md) · [Apprentice mode](docs/2026-11-16-apprentice-mode-design.md) · [Habits in the briefing](docs/2026-11-16-habits-in-the-briefing-design.md) · [Put it away my way](docs/2026-11-16-put-it-away-my-way-design.md)
 - [Teach by showing](docs/2026-11-17-teach-by-showing-design.md) · [Routines that start themselves](docs/2026-11-17-routines-that-start-themselves-design.md)
+- [Learning from trouble](docs/2026-11-25-learning-from-trouble-design.md) · [The letter, campaigns and the runner](docs/2026-11-29-interesting-features-design.md)
+- [The fork and the farm planner](docs/2026-12-05-fork-and-planner-design.md) · [Holiday mode, the forecast and the farm film](docs/2026-12-06-holiday-and-forecast-design.md) · [Earned trust, the almanac, event answers and the expedition](docs/2026-12-07-trust-and-expedition-design.md)
+- Every feature has a playtest report next to its design (`docs/*-e2e-*.md`)
 
 ## Project layout
 
@@ -359,12 +473,13 @@ The design documents explain why each part works the way it does:
 - `scripts/restart-game.sh`: rebuilds the mod and restarts the game (Linux; starts SMAPI directly, so Steam need not run).
 - `node website/build.ts`: builds the website into `website/dist`.
 - A release build (`dotnet build mod/StardewPilot -c Release`) also writes an installable zip next to the DLL.
-- Dev options in the mod's `config.json`: `Dev.AutoLoadSave` (a save folder name to load at the title screen) and `Dev.FreezeTime`.
+- Dev options in the mod's `config.json`: `Dev.AutoLoadSave` (a save folder name to load at the title screen), `Dev.FreezeTime` and `Dev.WatchJobsAsHand`. The runner, the model league, the night shift, What If, Other You and the highlight reel are dev tools in `scripts/`; they need a second, Steam-free copy of the game.
 
 ## Status and roadmap
 
 Steps 1 to 4 of the build order work: the read-only bridge, the in-game guide (private chat overlay, proactive tips, instant warnings), the commanded autopilot, and self-play toward a goal you set. From step 5: fishing (including the minigame), a basic mines-and-combat routine, and a one-click launcher.
 
+- **Next** (in development, build from source): holiday mode, campaigns and marriage, the expedition, the farm planner, the morning letter with the forecast, today's finds and the almanac, earned trust, event answers, learned routines, the lesson scorecard and the farm film. See [What's new](#whats-new).
 - **v0.4.1** (latest, on GitHub, not on Nexus): teach by showing, routines that start themselves, the mod in four languages (English, 简体中文, Français, Русский), `clear_way`, and the fixes from a self-play playtest (doors, paths, bedtime, self-play stops, the diary).
 - **v0.4.0**: daily helpers (morning briefing, item finder, gift ideas, bundle plan), animal and machine chores, apprentice mode and "put my things away".
 - **v0.3.1** removed the Claude Pro/Max sign-in, which Anthropic's terms do not allow in other apps.
