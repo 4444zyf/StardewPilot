@@ -19,6 +19,36 @@
 		"download": "Télécharger",
 		"source": "Code sur GitHub"
 	},
+	"video": {
+		"caption": "Une courte visite en pixel art, dessinée pour ce site. Les vraies captures sont plus bas.",
+		"label": "Une visite animée de ce que fait StardewPilot",
+		"gold": "{n} g",
+		"date": "{d} printemps",
+		"floor": "Étage {n}",
+		"askYou": "que dois-je planter ?",
+		"askPilot": "Des panais : 20 g la graine, prêts en 4 jours.",
+		"plantYou": "plante des panais sur tout le champ",
+		"question": "Acheter 30 graines de panais pour 600 g ?",
+		"plantPilot": "Acheté. Je sème les 30 graines.",
+		"waterYou": "arrose les cultures",
+		"waterPilot": "J'y vais.",
+		"waterDone": "Les {n} sont arrosées.",
+		"awayYou": "garde la ferme jusqu'au 8, sans cadeaux",
+		"awayPilot": "Signé. Bonnes vacances !",
+		"awayDone": "Bon retour. Expédié : {g}.",
+		"minePilot": "Je descends. Je remonte à mi-santé.",
+		"mineDone": "Étage 80. Je rentre avec {n} minerais.",
+		"letterHead": "Bonjour !",
+		"letterLines": [
+			"Vendu : 30 panais, 1 050 g",
+			"Acheté : 30 graines, 600 g",
+			"La mine : étage 80, 46 minerais",
+			"Prévision : 2 300 g d'ici dimanche"
+		],
+		"letterSign": "Le Pilote",
+		"free": "Libre et gratuit",
+		"url": "getstardewpilot.pages.dev"
+	},
 	"jobs": {
 		"title": "Besoin d'aide ? Le Pilote s'en charge.",
 		"try": "Essayez :",

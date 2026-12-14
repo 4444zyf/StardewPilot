@@ -19,6 +19,36 @@
 		"download": "下载",
 		"source": "GitHub 源代码"
 	},
+	"video": {
+		"caption": "一段像素画短片，为本站绘制。真实截图在下面。",
+		"label": "动画短片：StardewPilot 能做什么",
+		"gold": "{n}金",
+		"date": "春季{d}日",
+		"floor": "第 {n} 层",
+		"askYou": "我该种什么？",
+		"askPilot": "防风草：种子 20 金一颗，4 天成熟。",
+		"plantYou": "把整块地都种上防风草",
+		"question": "花 600 金买 30 颗防风草种子？",
+		"plantPilot": "买好了，现在种下 30 颗种子。",
+		"waterYou": "给作物浇水",
+		"waterPilot": "这就去。",
+		"waterDone": "{n} 株都浇好了。",
+		"awayYou": "帮我管农场到春季8日，不要送礼",
+		"awayPilot": "签好了，假期愉快！",
+		"awayDone": "欢迎回家。已出货：{g}。",
+		"minePilot": "出发。生命降到一半就回头。",
+		"mineDone": "到 80 层了。带着 {n} 块矿石回家。",
+		"letterHead": "早上好！",
+		"letterLines": [
+			"卖出：30 个防风草，1,050金",
+			"买入：30 颗种子，600金",
+			"矿井：第 80 层，46 块矿石",
+			"预测：周日前约 2,300金"
+		],
+		"letterSign": "帮工",
+		"free": "免费，开源",
+		"url": "getstardewpilot.pages.dev"
+	},
 	"jobs": {
 		"title": "要帮忙？农场帮工来了。",
 		"try": "试试：",

@@ -12,7 +12,7 @@ Ask it anything, hand it the chores, or teach it your routine by doing it once. 
 ![Node ≥ 22.19](https://img.shields.io/badge/node-%E2%89%A5%2022.19-8fd18b)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-f2b84b)](LICENSE)
 
-[Website](https://getstardewpilot.pages.dev) · [Introduction](#introduction) · [What's new](#whats-new) · [Features](#features) · [Installation](#installation) · [Usage](#usage) · [Settings](#settings) · [Tools](#tools) · [Contributing](#contributing)
+[Website](https://getstardewpilot.pages.dev) · [Video tour](https://getstardewpilot.pages.dev/#tour) · [Introduction](#introduction) · [What's new](#whats-new) · [Features](#features) · [Installation](#installation) · [Usage](#usage) · [Settings](#settings) · [Tools](#tools) · [Contributing](#contributing)
 
 English · 简体中文 · Français · Русский in the game
 
@@ -472,6 +472,7 @@ The design documents explain why each part works the way it does:
 - `node agent/src/wrapper/main.ts status`: shows the wrapper's state and model.
 - `scripts/restart-game.sh`: rebuilds the mod and restarts the game (Linux; starts SMAPI directly, so Steam need not run).
 - `node website/build.ts`: builds the website into `website/dist`.
+- `node website/video.ts`: renders the website's video tour (needs a headless Chrome and ffmpeg).
 - A release build (`dotnet build mod/StardewPilot -c Release`) also writes an installable zip next to the DLL.
 - Dev options in the mod's `config.json`: `Dev.AutoLoadSave` (a save folder name to load at the title screen), `Dev.FreezeTime` and `Dev.WatchJobsAsHand`. The runner, the model league, the night shift, What If, Other You and the highlight reel are dev tools in `scripts/`; they need a second, Steam-free copy of the game.
 

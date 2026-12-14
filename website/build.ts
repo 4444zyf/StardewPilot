@@ -1,6 +1,7 @@
 /**
  * Builds the project website into website/dist: one static page per language (English at the root, the others under
- * /zh, /fr, /ru), with the subset fonts (website/fonts.py) and the screenshots (website/shots.sh).
+ * /zh, /fr, /ru), with the subset fonts (website/fonts.py), the screenshots (website/shots.sh) and the video tour
+ * (website/video.ts).
  * No dependencies. Run: node website/build.ts
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -41,6 +42,8 @@ const pages = LANGS.map((lang) => [lang, render(load(lang), lang)] as const);
 for (const [lang, html] of pages) {
 	const missing = [...new Set(html.replace(/<[^>]*>/g, ""))].filter((c) => c.codePointAt(0)! > 0x2000 && !"–—‘’“”„«»…·•→←™€".includes(c) && !zhChars.has(c));
 	if (missing.length) problems.push(`${lang}: not in the font subset: ${missing.join("")} (run website/fonts.py)`);
+	for (const file of [`${lang}.mp4`, `${lang}.png`])
+		if (!existsSync(join(here, "assets", "video", file))) problems.push(`${lang}: no video ${file} (run website/video.ts ${lang})`);
 	for (const shot of ["morning", "chat", "chat-window", "ask"])
 		if (!existsSync(join(here, "assets", "shots", lang, `${shot}.png`))) problems.push(`${lang}: no screenshot ${shot}.png (run website/shots.sh ${lang})`);
 }
@@ -54,6 +57,7 @@ mkdirSync(join(dist, "fonts"), { recursive: true });
 for (const f of ["body-latin.woff2", "body-zh.woff2", "head-15.woff2", "head-20.woff2", "LICENSE-fusion-pixel.txt", "LICENSE-jersey.txt"]) cpSync(join(fonts, f), join(dist, "fonts", f));
 mkdirSync(join(dist, "assets"), { recursive: true });
 cpSync(join(here, "assets", "shots"), join(dist, "assets", "shots"), { recursive: true });
+cpSync(join(here, "assets", "video"), join(dist, "assets", "video"), { recursive: true });
 cpSync(join(here, "assets", "og.png"), join(dist, "assets", "og.png"));
 writeFileSync(join(dist, "assets", "icon.svg"), sprite("bot", 4).replace(' class="px"', "").replace(' aria-hidden="true"', ""));
 cpSync(join(here, "src", "site.css"), join(dist, "site.css"));

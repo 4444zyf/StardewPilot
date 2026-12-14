@@ -19,6 +19,36 @@
 		"download": "Download",
 		"source": "Source on GitHub"
 	},
+	"video": {
+		"caption": "A short tour in pixel art, drawn for this site. The real screenshots are further down.",
+		"label": "An animated tour of what StardewPilot does",
+		"gold": "{n}g",
+		"date": "Spring {d}",
+		"floor": "Floor {n}",
+		"askYou": "what should I plant?",
+		"askPilot": "Parsnips: 20g a seed, ready in 4 days.",
+		"plantYou": "plant parsnips on the whole field",
+		"question": "Buy 30 Parsnip Seeds for 600g?",
+		"plantPilot": "Bought. Planting 30 seeds now.",
+		"waterYou": "water the crops",
+		"waterPilot": "On it.",
+		"waterDone": "All {n} watered.",
+		"awayYou": "run the farm until Spring 8, no gifts",
+		"awayPilot": "Signed. Enjoy your holiday!",
+		"awayDone": "Welcome home. Shipped: {g}.",
+		"minePilot": "Going down. I turn back at half health.",
+		"mineDone": "Floor 80. Heading home with {n} ore.",
+		"letterHead": "Good morning!",
+		"letterLines": [
+			"Sold: 30 parsnips, 1,050g",
+			"Bought: 30 seeds, 600g",
+			"The mine: floor 80, 46 ore",
+			"Forecast: 2,300g by Sunday"
+		],
+		"letterSign": "Pilot",
+		"free": "Free and open source",
+		"url": "getstardewpilot.pages.dev"
+	},
 	"jobs": {
 		"title": "Help wanted? Pilot's on it.",
 		"try": "Try:",

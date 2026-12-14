@@ -87,6 +87,11 @@ ${LANGS.filter((l) => l !== lang).map((l) => `<link rel="alternate" hreflang="${
 	<p class="btns"><a class="btn green" href="${REPO}/releases/latest">${e(t.lead.download)}</a><a class="btn" href="${REPO}">${e(t.lead.source)}</a></p>
 </div></div>
 
+<figure class="film" id="tour">
+	<video controls autoplay muted loop playsinline preload="metadata" width="1280" height="720" poster="${base}assets/video/${lang}.png" aria-label="${e(t.video.label)}"><source src="${base}assets/video/${lang}.mp4" type="video/mp4"></video>
+	<figcaption>${e(t.video.caption)}</figcaption>
+</figure>
+
 <main>
 <section class="board2" id="jobs">
 	<h2 class="frame thin">${e(t.jobs.title)}</h2>
@@ -164,6 +169,7 @@ ${t.start.steps.map((s, i) => `		<li class="note"><h3><span>${i + 1}</span> ${e(
 	<p class="small">${e(t.footer.fonts)}</p>
 	<p class="mascot">${sprite("bot", 4)}</p>
 </footer>
+<script>{const v=document.querySelector(".film video");if(matchMedia("(prefers-reduced-motion: reduce)").matches){v.autoplay=false;v.pause()}}</script>
 <script>{const d=document.querySelector(".langs");addEventListener("click",e=>{if(!d.contains(e.target))d.open=false});addEventListener("keydown",e=>{if(e.key==="Escape"&&d.open){d.open=false;d.querySelector("summary").focus()}})}</script>
 </body>
 </html>
