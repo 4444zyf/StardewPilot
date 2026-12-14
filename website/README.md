@@ -14,7 +14,7 @@ node website/video.ts                              # all four languages, about 9
 node website/video.ts en --sheet /tmp/sheet.png --every 30   # a contact sheet, to look before encoding
 ```
 
-`website/dist` is plain files: any static host can serve it. It is served from Cloudflare Pages at https://getstardewpilot.pages.dev:
+`website/dist` is plain files: any static host can serve it (one that answers range requests plays the video in Safari without `_worker.js`). It is served from Cloudflare Pages at https://getstardewpilot.pages.dev:
 
 ```sh
 node website/build.ts && wrangler pages deploy website/dist --project-name getstardewpilot --branch main
@@ -25,6 +25,7 @@ node website/build.ts && wrangler pages deploy website/dist --project-name getst
 | `build.ts` | Checks that every language has English's keys, that the font subset holds every Chinese character used, and that each language has its screenshots; then writes the pages and copies fonts and images. |
 | `src/page.ts` | The page, as a function of one language's strings. |
 | `src/site.css` | Styles. Font sizes are whole multiples of each font's pixel grid, so the text stays crisp. |
+| `src/ranges.js` | For Cloudflare Pages only: answers partial requests for the video, which Safari needs before it plays one (Pages answers them with the whole file). `build.ts` copies it to `dist/_worker.js`, and `dist/_routes.json` sends only `/assets/video/*` to it. |
 | `src/sprites.ts` | The pixel sprites (mascot, icons), as inline SVG. |
 | `src/trailer.js` | The video tour, drawn frame by frame on a 320x180 canvas: a farm, a mine and the site's frames, all original pixel art. Each frame is a function of its number. |
 | `locales/<lang>.json` | Every string on the page. A new string goes into all four. |

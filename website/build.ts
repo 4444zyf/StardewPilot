@@ -61,6 +61,10 @@ cpSync(join(here, "assets", "video"), join(dist, "assets", "video"), { recursive
 cpSync(join(here, "assets", "og.png"), join(dist, "assets", "og.png"));
 writeFileSync(join(dist, "assets", "icon.svg"), sprite("bot", 4).replace(' class="px"', "").replace(' aria-hidden="true"', ""));
 cpSync(join(here, "src", "site.css"), join(dist, "site.css"));
+// Cloudflare Pages answers a ranged request with the whole file, and Safari needs partial answers to play a video:
+// src/ranges.js answers them, for the video's paths only. Other static hosts ignore these two files.
+cpSync(join(here, "src", "ranges.js"), join(dist, "_worker.js"));
+writeFileSync(join(dist, "_routes.json"), JSON.stringify({ version: 1, include: ["/assets/video/*"], exclude: [] }));
 for (const [lang, html] of pages) {
 	const dir = lang === "en" ? dist : join(dist, lang);
 	mkdirSync(dir, { recursive: true });
